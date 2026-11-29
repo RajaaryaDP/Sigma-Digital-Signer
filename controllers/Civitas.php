@@ -4,12 +4,14 @@ require_once __DIR__ . '/../models/CivitasModel.php';
 require_once __DIR__ . '/../models/DepartmentsModel.php';
 require_once __DIR__ . '/../models/AuditLogModel.php';
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/SsoClient.php';
 
 class Civitas
 {
     private $civitasModel;
     private $departmentsModel;
     private $auditModel;
+    private $ssoClient;
     private $load;
 
     public function __construct()
@@ -31,6 +33,7 @@ class Civitas
         $this->civitasModel     = new CivitasModel();
         $this->departmentsModel = new DepartmentsModel();
         $this->auditModel       = new AuditLogModel();
+        $this->ssoClient        = new SsoClient();
         $this->load             = new Loader();
     }
 
@@ -47,12 +50,114 @@ class Civitas
         $counts      = $this->civitasModel->countByType();
 
         $this->load->view('views/civitas/index.php', [
-            'title'       => 'Master Data Civitas Kampus — SIGMA',
-            'civitasList' => $civitasList,
-            'counts'      => $counts,
-            'search'      => $search,
-            'currentType' => $type,
+            'title'                 => 'Master Data Civitas Kampus — SIGMA',
+            'civitasList'           => $civitasList,
+            'counts'                => $counts,
+            'search'                => $search,
+            'currentType'           => $type,
+            'ssoDirectoryAvailable' => $this->ssoClient->hasDirectoryEndpoint(),
+            'ssoProviderName'       => $this->ssoClient->getProviderName(),
         ]);
+    }
+
+    /**
+     * Menarik & menyinkronkan katalog civitas dari Portal SSO (POST /civitas/sync).
+     * Menjaga Local Override Admin (data lokal yang sudah ada tidak ditimpa) serta
+     * tidak mengaktifkan kembali civitas yang sudah di-soft-delete Admin (VULN-06).
+     */
+    public function sync()
+    {
+        if (!$this->ssoClient->hasDirectoryEndpoint()) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Endpoint sinkronisasi direktori SSO tidak aktif pada konfigurasi sistem.',
+            ];
+            header('Location: ' . BASE_URL . '/civitas');
+            exit;
+        }
+
+        $mode = strtolower(trim((string) ($_POST['mode'] ?? 'initial')));
+        if (!in_array($mode, ['initial', 'all'], true)) {
+            $mode = 'initial';
+        }
+
+        try {
+            $profiles = $this->ssoClient->fetchDirectory($mode);
+        } catch (SsoException $e) {
+            $_SESSION['flash'] = [
+                'type'    => $e->isUnreachable() ? 'warning' : 'danger',
+                'message' => $e->getMessage(),
+            ];
+            header('Location: ' . BASE_URL . '/civitas');
+            exit;
+        } catch (\Throwable $e) {
+            error_log('[Civitas::sync] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menarik data direktori dari Portal SSO.',
+            ];
+            header('Location: ' . BASE_URL . '/civitas');
+            exit;
+        }
+
+        $createdCount  = 0;
+        $reboundCount  = 0;
+        $existingCount = 0;
+        $skippedCount  = 0;
+
+        foreach ($profiles as $profile) {
+            try {
+                $res = $this->civitasModel->findOrSyncFromSso($profile, true);
+                if ($res['status'] === 'created') {
+                    $createdCount++;
+                } elseif ($res['status'] === 'existing') {
+                    $existingCount++;
+                    if (!empty($res['rebound'])) {
+                        $reboundCount++;
+                    }
+                } else {
+                    $skippedCount++;
+                }
+            } catch (\Throwable $rowEx) {
+                error_log('[Civitas::sync row] ' . $rowEx->getMessage());
+                $skippedCount++;
+            }
+        }
+
+        $this->auditModel->log(
+            $_SESSION['user']['id'],
+            'civitas.sso_directory_synced',
+            [
+                'mode'     => $mode,
+                'fetched'  => count($profiles),
+                'created'  => $createdCount,
+                'rebound'  => $reboundCount,
+                'existing' => $existingCount,
+                'skipped'  => $skippedCount,
+            ]
+        );
+
+        $parts = [];
+        if ($createdCount > 0) {
+            $parts[] = $createdCount . ' civitas baru ditambahkan';
+        }
+        if ($reboundCount > 0) {
+            $parts[] = $reboundCount . ' civitas lama ditautkan ke SSO';
+        }
+        if ($existingCount > 0) {
+            $parts[] = $existingCount . ' data eksisting dipertahankan (editan lokal Admin tidak ditimpa)';
+        }
+        if ($skippedCount > 0) {
+            $parts[] = $skippedCount . ' dilewati (nonaktif/bentrok)';
+        }
+
+        $_SESSION['flash'] = [
+            'type'    => ($createdCount > 0 || $reboundCount > 0) ? 'success' : 'info',
+            'message' => 'Sinkronisasi ' . $this->ssoClient->getProviderName() . ' selesai: ' . implode(', ', $parts) . '.',
+        ];
+
+        header('Location: ' . BASE_URL . '/civitas');
+        exit;
     }
 
     /**

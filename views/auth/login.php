@@ -389,6 +389,63 @@
             line-height: 1;
         }
 
+        .sso-primary-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            width: 100%;
+            min-height: 50px;
+            padding: 11px 16px;
+            border: 1px solid #006d5b;
+            border-radius: 8px;
+            background: #006d5b;
+            color: var(--white);
+            font: inherit;
+            font-size: 0.92rem;
+            font-weight: 600;
+            text-decoration: none;
+            transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+        }
+
+        .sso-primary-btn:hover {
+            background: #005849;
+            border-color: #005849;
+            color: var(--white);
+        }
+
+        .sso-primary-btn:active {
+            background: #07443a;
+        }
+
+        .sso-caption {
+            margin: 8px 0 0;
+            text-align: center;
+            color: var(--muted);
+            font-size: 0.78rem;
+            line-height: 1.4;
+        }
+
+        .auth-divider {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 18px 0 18px;
+            color: var(--muted);
+            font-size: 0.76rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .auth-divider::before,
+        .auth-divider::after {
+            content: "";
+            flex: 1 1 0;
+            height: 1px;
+            background: #e1dce7;
+        }
+
         .auth-switch {
             margin: 18px 0 0;
             text-align: center;
@@ -613,6 +670,20 @@
                     </div>
                 <?php endif; ?>
 
+                <?php if (!empty($ssoEnabled)): ?>
+                    <a href="<?= BASE_URL ?>/auth/sso" class="sso-primary-btn" id="btnLoginSso">
+                        <i class="bi bi-shield-lock-fill" aria-hidden="true"></i>
+                        <span>Masuk dengan <?= htmlspecialchars((string) ($ssoProviderName ?? 'SSO Civitas PNJ'), ENT_QUOTES, 'UTF-8') ?></span>
+                    </a>
+                    <p class="sso-caption">
+                        Khusus Mahasiswa, Dosen, Kajur, Tendik, &amp; Admin Kampus menggunakan NIM/NIP.
+                    </p>
+
+                    <div class="auth-divider" role="separator">
+                        <span>atau akun Eksternal / Admin Lokal</span>
+                    </div>
+                <?php endif; ?>
+
                 <form id="loginForm" action="<?= BASE_URL ?>/auth/login" method="POST">
                     <?= Csrf::field() ?>
                     <div class="field">
@@ -702,7 +773,7 @@
                 </form>
 
                 <p class="auth-switch">
-                    Belum memiliki akun? <a href="<?= BASE_URL ?>/auth/register">Registrasi Akun Civitas</a>
+                    Pihak eksternal / pembimbing magang? <a href="<?= BASE_URL ?>/auth/register">Registrasi Akun Eksternal</a>
                 </p>
 
                 <details class="test-account-details">

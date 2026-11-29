@@ -12,6 +12,18 @@ require_once __DIR__ . '/../layout/header.php';
         <p class="small mb-0" style="color: var(--text-muted);">Data Dosen, Mahasiswa, dan Tendik.</p>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
+        <?php if (!empty($ssoDirectoryAvailable)): ?>
+            <form method="POST" action="<?= BASE_URL ?>/civitas/sync" class="d-inline">
+                <?= Csrf::field() ?>
+                <input type="hidden" name="mode" value="all">
+                <button type="submit" class="btn-sigma-outline"
+                        style="border-color: #006d5b; color: #006d5b;"
+                        title="Tarik data civitas baru dari <?= htmlspecialchars((string) ($ssoProviderName ?? 'SSO PNJ'), ENT_QUOTES, 'UTF-8') ?> tanpa menimpa editan lokal Admin">
+                    <i class="bi bi-arrow-repeat"></i>
+                    <span>Sinkronkan dari SSO</span>
+                </button>
+            </form>
+        <?php endif; ?>
         <a href="<?= BASE_URL ?>/civitas/template" class="btn-sigma-outline text-decoration-none" title="Unduh template resmi CSV">
             <i class="bi bi-file-earmark-arrow-down"></i>
             <span>Template CSV</span>
@@ -180,6 +192,19 @@ require_once __DIR__ . '/../layout/header.php';
                                 <code class="font-mono-hash fw-semibold px-2 py-1 rounded" style="background: var(--sigma-tint-50); color: var(--text-heading); border: 1px solid var(--border-subtle); font-size: 0.8rem;">
                                     <?= htmlspecialchars($c['identifier']) ?>
                                 </code>
+                                <div class="mt-1">
+                                    <?php if (!empty($c['sso_uid'])): ?>
+                                        <span class="badge-sigma" style="background: #e6f4f1; color: #006d5b; border: 1px solid #b8dfd6; font-size: 0.67rem;"
+                                              title="Terhubung ke Satu Data SSO Kampus — perubahan lokal di SIGMA tidak mengubah data asli SSO">
+                                            <i class="bi bi-shield-check me-1"></i>SSO Kampus
+                                        </span>
+                                    <?php else: ?>
+                                        <span class="badge-sigma badge-sigma-neutral" style="font-size: 0.67rem;"
+                                              title="Data lokal / pihak eksternal non-SSO (login melalui email & registrasi SIGMA)">
+                                            <i class="bi bi-person-lines-fill me-1"></i>Lokal / Eksternal
+                                        </span>
+                                    <?php endif; ?>
+                                </div>
                             </td>
                             <td>
                                 <div class="fw-semibold" style="color: var(--text-heading);"><?= htmlspecialchars($c['name']) ?></div>

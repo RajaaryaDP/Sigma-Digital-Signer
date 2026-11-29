@@ -89,6 +89,7 @@ FOR EACH ROW EXECUTE FUNCTION update_timestamp_trigger();
 CREATE TABLE IF NOT EXISTS civitas (
     id             CHAR(36)      NOT NULL,
     department_id  CHAR(36)      DEFAULT NULL,
+    sso_uid        VARCHAR(128)  DEFAULT NULL,
     identifier     VARCHAR(64)   NOT NULL,
     name           VARCHAR(255)  NOT NULL,
     type           VARCHAR(50)   NOT NULL DEFAULT 'mahasiswa'
@@ -108,6 +109,7 @@ CREATE TABLE IF NOT EXISTS civitas (
 );
 
 ALTER TABLE civitas ADD COLUMN IF NOT EXISTS department_id CHAR(36) DEFAULT NULL;
+ALTER TABLE civitas ADD COLUMN IF NOT EXISTS sso_uid VARCHAR(128) DEFAULT NULL;
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -120,6 +122,7 @@ BEGIN
     END IF;
 END $$;
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_civitas_sso_uid ON civitas (sso_uid) WHERE deleted_at IS NULL AND sso_uid IS NOT NULL AND sso_uid <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_civitas_identifier_lower ON civitas (LOWER(identifier)) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_civitas_email_lower ON civitas (LOWER(email)) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_civitas_type ON civitas (type);

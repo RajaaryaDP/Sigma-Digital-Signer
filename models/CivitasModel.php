@@ -192,7 +192,8 @@ class CivitasModel
                     COUNT(*) AS total,
                     SUM(CASE WHEN type = 'dosen' THEN 1 ELSE 0 END) AS dosen_count,
                     SUM(CASE WHEN type = 'mahasiswa' THEN 1 ELSE 0 END) AS mahasiswa_count,
-                    SUM(CASE WHEN type = 'tendik' THEN 1 ELSE 0 END) AS tendik_count
+                    SUM(CASE WHEN type = 'tendik' THEN 1 ELSE 0 END) AS tendik_count,
+                    SUM(CASE WHEN sso_uid IS NOT NULL AND sso_uid <> '' THEN 1 ELSE 0 END) AS sso_count
                 FROM civitas 
                 WHERE deleted_at IS NULL";
         $stmt = $this->db->query($sql);
@@ -203,6 +204,7 @@ class CivitasModel
             'dosen'     => (int) ($counts['dosen_count'] ?? 0),
             'mahasiswa' => (int) ($counts['mahasiswa_count'] ?? 0),
             'tendik'    => (int) ($counts['tendik_count'] ?? 0),
+            'sso'       => (int) ($counts['sso_count'] ?? 0),
         ];
     }
 
@@ -213,6 +215,9 @@ class CivitasModel
     {
         $id = Uuid::uuid4()->toString();
         $departmentId = !empty($data['department_id']) ? trim((string) $data['department_id']) : null;
+        $ssoUid       = !empty($data['sso_uid'])
+            ? mb_substr(trim(str_replace("\0", '', mb_scrub((string) $data['sso_uid'], 'UTF-8'))), 0, 128)
+            : null;
 
         $ownTx = !$this->db->inTransaction();
         if ($ownTx) {
@@ -222,15 +227,16 @@ class CivitasModel
         try {
             $stmt = $this->db->prepare(
                 "INSERT INTO civitas (
-                    id, department_id, identifier, name, type, department, position, email, phone, avatar_path, created_at, updated_at
+                    id, department_id, sso_uid, identifier, name, type, department, position, email, phone, avatar_path, created_at, updated_at
                  ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
                  )"
             );
 
             $stmt->execute([
                 $id,
                 $departmentId,
+                $ssoUid,
                 mb_substr(trim(str_replace("\0", '', mb_scrub((string) $data['identifier'], 'UTF-8'))), 0, 64),
                 mb_substr(trim(str_replace("\0", '', mb_scrub((string) $data['name'], 'UTF-8'))), 0, 255),
                 $data['type'],
@@ -601,5 +607,135 @@ class CivitasModel
             }
             throw $e;
         }
+    }
+
+    /**
+     * Sinkronisasi & Pencocokan 2-Lapis Profil SSO -> Master Civitas SIGMA:
+     *  1. Cek `sso_uid` terlebih dahulu; jika belum cocok, cari lewat `identifier` (NIM/NIP) untuk Identity Re-binding (RISK-08).
+     *  2. Jika record cocok sudah di-soft-delete oleh Admin (`deleted_at IS NOT NULL`), TOLAK login (VULN-06 / RISK-06).
+     *  3. Jika record aktif sudah ada, JANGAN menimpa editan lokal Admin (Local Override Preserved — RISK-06).
+     *  4. Jika belum ada sama sekali dan `$allowAutoCreate = true`, buat civitas baru + relasi Jurusan/Prodi (JIT Auto-Sync).
+     *
+     * @param array<string, mixed> $profile Profil ternormalisasi dari SsoClient::normalizeProfile()
+     * @return array{status: string, civitas: ?array<string, mixed>, rebound: bool}
+     */
+    public function findOrSyncFromSso(array $profile, bool $allowAutoCreate = true): array
+    {
+        $ssoUid     = mb_substr(trim(str_replace("\0", '', mb_scrub((string) ($profile['sso_uid'] ?? ''), 'UTF-8'))), 0, 128);
+        $identifier = mb_substr(trim(str_replace("\0", '', mb_scrub((string) ($profile['identifier'] ?? ''), 'UTF-8'))), 0, 64);
+        $name       = mb_substr(trim(str_replace("\0", '', mb_scrub((string) ($profile['name'] ?? ''), 'UTF-8'))), 0, 255);
+        $email      = mb_substr(strtolower(trim(str_replace("\0", '', mb_scrub((string) ($profile['email'] ?? ''), 'UTF-8')))), 0, 255);
+        $type       = in_array($profile['type'] ?? '', ['dosen', 'mahasiswa', 'tendik'], true) ? (string) $profile['type'] : 'mahasiswa';
+        $deptCode   = !empty($profile['department_code']) ? trim((string) $profile['department_code']) : null;
+        $deptName   = mb_substr(trim((string) ($profile['department_name'] ?? 'Politeknik Negeri Jakarta')), 0, 150);
+        $position   = mb_substr(trim((string) ($profile['position'] ?? 'Civitas Akademika PNJ')), 0, 150);
+        $phone      = !empty($profile['phone']) ? mb_substr(trim((string) $profile['phone']), 0, 32) : null;
+        $prodiCodes = is_array($profile['prodi_codes'] ?? null) ? $profile['prodi_codes'] : [];
+
+        if ($ssoUid === '' || $identifier === '' || $name === '' || $email === '') {
+            return ['status' => 'invalid_profile', 'civitas' => null, 'rebound' => false];
+        }
+
+        // Lapis 1: Cari berdasarkan sso_uid (termasuk baris soft-deleted untuk guard VULN-06)
+        $stmtByUid = $this->db->prepare(
+            "SELECT * FROM civitas
+             WHERE sso_uid = ?
+             ORDER BY deleted_at IS NULL DESC, updated_at DESC
+             LIMIT 1"
+        );
+        $stmtByUid->execute([$ssoUid]);
+        $matched = $stmtByUid->fetch() ?: null;
+
+        // Lapis 2: Fallback pencocokan eksak NIM/NIP (Identity Re-binding saat ganti server SSO — RISK-08)
+        if (!$matched) {
+            $stmtByIdent = $this->db->prepare(
+                "SELECT * FROM civitas
+                 WHERE LOWER(identifier) = LOWER(?)
+                 ORDER BY deleted_at IS NULL DESC, updated_at DESC
+                 LIMIT 1"
+            );
+            $stmtByIdent->execute([$identifier]);
+            $matched = $stmtByIdent->fetch() ?: null;
+        }
+
+        // Kasus A: Data civitas ditemukan di SIGMA
+        if ($matched) {
+            // Guard VULN-06 & RISK-06: Jangan hidupkan kembali civitas yang sudah dihapus/dinonaktifkan Admin SIGMA!
+            if ($matched['deleted_at'] !== null) {
+                return ['status' => 'blocked_inactive', 'civitas' => $matched, 'rebound' => false];
+            }
+
+            $rebound        = false;
+            $existingSsoUid = trim((string) ($matched['sso_uid'] ?? ''));
+
+            if ($existingSsoUid !== $ssoUid) {
+                $isAdminCivitas = $this->hasActiveAdminAccount((string) $matched['id']);
+
+                // Pengaman Admin (RISK-08):
+                // - Jika akun Admin belum pernah terikat (sso_uid NULL), hanya izinkan pengikatan bila identifier + email cocok.
+                // - Jika akun Admin sudah terikat ke sso_uid lain, tolak re-binding otomatis agar anti takeover lintas SSO.
+                if ($isAdminCivitas) {
+                    $emailMatches = strtolower(trim((string) ($matched['email'] ?? ''))) === $email;
+                    if ($existingSsoUid !== '' || !$emailMatches) {
+                        return ['status' => 'blocked_admin_rebind', 'civitas' => $matched, 'rebound' => false];
+                    }
+                }
+
+                $stmtBind = $this->db->prepare(
+                    "UPDATE civitas SET sso_uid = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL"
+                );
+                $stmtBind->execute([$ssoUid, $matched['id']]);
+                $matched['sso_uid'] = $ssoUid;
+                $rebound            = true;
+            }
+
+            // PENTING (Local Override Preserved — RISK-06):
+            // Jangan menimpa name, position, department, email, phone, maupun prodi yang dikelola Admin di SIGMA!
+            return [
+                'status'  => 'existing',
+                'civitas' => $this->getById((string) $matched['id']) ?? $matched,
+                'rebound' => $rebound,
+            ];
+        }
+
+        // Kasus B: Civitas belum ada di SIGMA
+        if (!$allowAutoCreate) {
+            return ['status' => 'not_found', 'civitas' => null, 'rebound' => false];
+        }
+
+        // Cegah bentrok email dengan civitas atau akun users aktif milik orang lain
+        if ($this->getByEmail($email) !== null || $this->isEmailUsedByOtherActiveUser($email, null)) {
+            return ['status' => 'email_conflict', 'civitas' => null, 'rebound' => false];
+        }
+
+        // Petakan Jurusan & Prodi secara otomatis berdasarkan kode/nama di Master Jurusan SIGMA
+        $deptModel    = new DepartmentsModel();
+        $matchedDept  = $deptCode !== null ? $deptModel->findDepartmentByText($deptCode) : null;
+        if (!$matchedDept && $deptName !== '') {
+            $matchedDept = $deptModel->findDepartmentByText($deptName);
+        }
+        $departmentId    = $matchedDept['id'] ?? null;
+        $finalDeptName   = $matchedDept['name'] ?? $deptName;
+        $studyProgramIds = $deptModel->findStudyProgramIdsByCodes($prodiCodes, $departmentId);
+
+        $newId = $this->create([
+            'department_id'     => $departmentId,
+            'sso_uid'           => $ssoUid,
+            'identifier'        => $identifier,
+            'name'              => $name,
+            'type'              => $type,
+            'department'        => $finalDeptName,
+            'position'          => $position,
+            'email'             => $email,
+            'phone'             => $phone,
+            'study_program_ids' => $studyProgramIds,
+            'avatar_path'       => null,
+        ]);
+
+        return [
+            'status'  => 'created',
+            'civitas' => $this->getById($newId),
+            'rebound' => false,
+        ];
     }
 }

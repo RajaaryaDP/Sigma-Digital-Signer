@@ -186,7 +186,7 @@ $segments  = explode('/', $path);
 
 define('BASE_URL', $base === '' ? '' : '/' . $base);
 
-$noIdActions = ['create', 'store', 'login', 'logout', 'register', 'import', 'template', 'captcha', 'guide', 'verifikasi'];
+$noIdActions = ['create', 'store', 'login', 'logout', 'register', 'sso', 'callback', 'sync', 'import', 'template', 'captcha', 'guide', 'verifikasi'];
 
 // Routing alias & default controller
 $rawPage = strtolower($segments[0] ?? '');
@@ -294,7 +294,7 @@ if (!isset($segments[1]) || $segments[1] === '') {
 $method = $_SERVER['REQUEST_METHOD'];
 
 // Actions requiring POST method
-$postOnlyActions = ['store', 'update', 'delete', 'approve', 'reject', 'decline', 'withdraw'];
+$postOnlyActions = ['store', 'update', 'delete', 'approve', 'reject', 'decline', 'withdraw', 'sync'];
 $expectsPost     = in_array($action, $postOnlyActions, true);
 
 // Daftar putih (allowlist) eksplisit modul resmi SIGMA (VULN-09)

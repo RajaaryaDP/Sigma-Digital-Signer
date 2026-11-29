@@ -27,6 +27,7 @@ class UsersModel
         $stmt = $this->db->prepare(
             "SELECT u.*, 
                     c.id AS active_civitas_id,
+                    c.sso_uid AS civitas_sso_uid,
                     c.identifier AS civitas_identifier, 
                     c.name AS civitas_name, 
                     c.type AS civitas_type, 
@@ -55,6 +56,7 @@ class UsersModel
         $stmt = $this->db->prepare(
             "SELECT u.*, 
                     c.id AS active_civitas_id,
+                    c.sso_uid AS civitas_sso_uid,
                     c.identifier AS civitas_identifier, 
                     c.name AS civitas_name, 
                     c.type AS civitas_type, 
@@ -216,5 +218,64 @@ class UsersModel
             "UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = ? AND deleted_at IS NULL"
         );
         return $stmt->execute([$id]);
+    }
+
+    /**
+     * Menemukan akun login untuk civitas SSO atau membuatkannya secara otomatis (Just-In-Time).
+     * Seluruh akun baru hasil auto-sync SSO dikunci pada role = 'user' (RISK-05)
+     * dan diberi kata sandi acak internal yang tidak dapat ditebak lewat form login lokal.
+     *
+     * @param array<string, mixed> $civitas Baris aktif dari tabel civitas
+     * @return array{status: string, user: ?array<string, mixed>}
+     */
+    public function findOrCreateForSsoCivitas(array $civitas): array
+    {
+        $civitasId = trim((string) ($civitas['id'] ?? ''));
+        $email     = strtolower(trim((string) ($civitas['email'] ?? '')));
+        $name      = trim((string) ($civitas['name'] ?? ''));
+
+        if ($civitasId === '' || $email === '' || $name === '') {
+            return ['status' => 'invalid_civitas', 'user' => null];
+        }
+
+        // Cek apakah sudah ada baris users tertaut ke civitas_id (termasuk soft-deleted — VULN-06)
+        $stmt = $this->db->prepare(
+            "SELECT id, deleted_at FROM users
+             WHERE civitas_id = ?
+             ORDER BY deleted_at IS NULL DESC, updated_at DESC
+             LIMIT 1"
+        );
+        $stmt->execute([$civitasId]);
+        $existing = $stmt->fetch();
+
+        if ($existing) {
+            if ($existing['deleted_at'] !== null) {
+                return ['status' => 'blocked_inactive', 'user' => null];
+            }
+            return [
+                'status' => 'existing',
+                'user'   => $this->getById((string) $existing['id']),
+            ];
+        }
+
+        // Pastikan email belum dipakai akun users aktif milik civitas lain
+        $conflictUser = $this->getByEmail($email);
+        if ($conflictUser !== null) {
+            return ['status' => 'email_conflict', 'user' => null];
+        }
+
+        // Buat akun login baru dengan password acak 256-bit dan role terkunci 'user' (RISK-05)
+        $newUserId = $this->create([
+            'civitas_id' => $civitasId,
+            'name'       => $name,
+            'email'      => $email,
+            'password'   => bin2hex(random_bytes(32)),
+            'role'       => 'user',
+        ]);
+
+        return [
+            'status' => 'created',
+            'user'   => $this->getById((string) $newUserId),
+        ];
     }
 }

@@ -495,7 +495,15 @@
 
         <main class="login-main">
             <section class="login-card" aria-labelledby="register-title">
-                <h1 class="login-title" id="register-title">Registrasi Akun Civitas</h1>
+                <h1 class="login-title" id="register-title">Registrasi Akun Eksternal / Non-SSO</h1>
+
+                <div class="notice notice-info" style="border-radius: 10px; width: 100%; display: block; margin-bottom: 18px;" role="note">
+                    <p style="font-size: 0.82rem; line-height: 1.5;">
+                        <strong>Civitas Kampus PNJ (Mahasiswa/Dosen/Tendik)</strong> tidak perlu mendaftar di sini — silakan langsung
+                        <a href="<?= BASE_URL ?>/auth/sso" style="color: #006d5b; font-weight: 700;">Masuk dengan SSO PNJ</a>.
+                        Formulir ini khusus untuk <strong>Pihak Eksternal Non-SSO</strong> (mis. Pembimbing Magang) yang datanya telah didaftarkan Admin.
+                    </p>
+                </div>
 
                 <?php if (!empty($errors['general'])): ?>
                     <div class="notice notice-danger" role="alert">

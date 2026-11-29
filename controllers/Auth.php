@@ -6,6 +6,7 @@ require_once __DIR__ . '/../models/AuditLogModel.php';
 require_once __DIR__ . '/../core/Loader.php';
 require_once __DIR__ . '/../core/Csrf.php';
 require_once __DIR__ . '/../core/RateLimiter.php';
+require_once __DIR__ . '/../core/SsoClient.php';
 
 class Auth
 {
@@ -15,6 +16,7 @@ class Auth
     private $userModel;
     private $civitasModel;
     private $auditModel;
+    private $ssoClient;
     private $load;
 
     public function __construct()
@@ -22,7 +24,21 @@ class Auth
         $this->userModel    = new UsersModel();
         $this->civitasModel = new CivitasModel();
         $this->auditModel   = new AuditLogModel();
+        $this->ssoClient    = new SsoClient();
         $this->load         = new Loader();
+    }
+
+    /**
+     * Helper terpusat untuk merender halaman login lengkap dengan status konfigurasi SSO.
+     */
+    private function renderLoginView(array $errors = [], array $old = []): void
+    {
+        $this->load->view('views/auth/login.php', [
+            'errors'          => $errors,
+            'old'             => $old,
+            'ssoEnabled'      => $this->ssoClient->isEnabled(),
+            'ssoProviderName' => $this->ssoClient->getProviderName(),
+        ]);
     }
 
     /**
@@ -33,7 +49,7 @@ class Auth
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $email    = isset($_POST['email']) && is_string($_POST['email']) ? trim($_POST['email']) : '';
             $password = isset($_POST['password']) && is_string($_POST['password']) ? $_POST['password'] : '';
-            $captcha = isset($_POST['captcha']) && is_string($_POST['captcha']) ? trim($_POST['captcha']) : '';
+            $captcha  = isset($_POST['captcha']) && is_string($_POST['captcha']) ? strtoupper(trim($_POST['captcha'])) : '';
             $errors   = [];
 
             // Guard Rate Limiting Login (VULN-10): hentikan brute-force sebelum query DB / password_verify
@@ -55,10 +71,7 @@ class Auth
                 http_response_code(429);
                 header('Retry-After: ' . $retryAfter);
                 $errors['general'] = 'Terlalu banyak percobaan masuk yang gagal. Silakan tunggu ' . $retryAfter . ' detik sebelum mencoba kembali.';
-                $this->load->view('views/auth/login.php', [
-                    'errors' => $errors,
-                    'old'    => ['email' => $email],
-                ]);
+                $this->renderLoginView($errors, ['email' => $email]);
                 return;
             }
 
@@ -89,10 +102,7 @@ class Auth
                         $errors['general'] = 'Terlalu banyak percobaan masuk yang gagal. Silakan tunggu ' . (int) $rlResult['retry_after'] . ' detik sebelum mencoba kembali.';
                     }
                 }
-                $this->load->view('views/auth/login.php', [
-                    'errors' => $errors,
-                    'old'    => ['email' => $email],
-                ]);
+                $this->renderLoginView($errors, ['email' => $email]);
                 return;
             }
 
@@ -112,13 +122,12 @@ class Auth
                     http_response_code(429);
                     header('Retry-After: ' . (int) $rlResult['retry_after']);
                     $errors['general'] = 'Email atau password tidak sesuai. Terlalu banyak percobaan gagal — silakan tunggu ' . (int) $rlResult['retry_after'] . ' detik sebelum mencoba kembali.';
+                } elseif ($user && !empty($user['civitas_sso_uid']) && ($user['role'] ?? '') !== 'admin' && $this->ssoClient->isEnabled()) {
+                    $errors['general'] = 'Akun civitas kampus ini terhubung dengan ' . $this->ssoClient->getProviderName() . '. Silakan masuk menggunakan tombol Masuk dengan SSO di atas.';
                 } else {
                     $errors['general'] = 'Email atau password yang Anda masukkan tidak sesuai.';
                 }
-                $this->load->view('views/auth/login.php', [
-                    'errors' => $errors,
-                    'old'    => ['email' => $email],
-                ]);
+                $this->renderLoginView($errors, ['email' => $email]);
                 return;
             }
 
@@ -135,10 +144,7 @@ class Auth
                 );
 
                 $errors['general'] = 'Akun Anda tidak dapat digunakan karena data civitas terkait sudah tidak aktif. Hubungi Administrator.';
-                $this->load->view('views/auth/login.php', [
-                    'errors' => $errors,
-                    'old'    => ['email' => $email],
-                ]);
+                $this->renderLoginView($errors, ['email' => $email]);
                 return;
             }
 
@@ -169,6 +175,7 @@ class Auth
                 'position'           => $user['civitas_position'] ?? null,
                 'phone'              => $user['civitas_phone'] ?? null,
             ];
+            $_SESSION['auth_via_sso'] = false;
 
             // Catat keberhasilan login ke audit trail
             $this->auditModel->log(
@@ -177,6 +184,7 @@ class Auth
                 [
                     'role'       => $user['role'],
                     'identifier' => $user['civitas_identifier'] ?? null,
+                    'method'     => 'local',
                 ]
             );
 
@@ -191,7 +199,244 @@ class Auth
         }
 
         // Tampilan formulir login (GET)
-        $this->load->view('views/auth/login.php');
+        $this->renderLoginView();
+    }
+
+    /**
+     * Memulai alur autentikasi OAuth 2.0 / OIDC menuju Portal SSO Kampus (GET /auth/sso).
+     * Dilengkapi cek keterjangkauan cepat (RISK-01) agar SIGMA tidak hang bila server SSO mati.
+     */
+    public function sso()
+    {
+        if (!$this->ssoClient->isEnabled()) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Integrasi SSO sedang dinonaktifkan pada konfigurasi sistem. Silakan gunakan formulir login lokal.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        if (!$this->ssoClient->isReachable()) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Layanan ' . $this->ssoClient->getProviderName() . ' sedang tidak dapat dijangkau. Pastikan server Portal SSO sudah aktif atau gunakan login lokal.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        try {
+            $forcePrompt  = strtolower(trim((string) ($_GET['prompt'] ?? ''))) === 'login';
+            $authorizeUrl = $this->ssoClient->createAuthorizationUrl($forcePrompt);
+            header('Location: ' . $authorizeUrl, true, 302);
+            exit;
+        } catch (\Throwable $e) {
+            error_log('[Auth::sso] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menyiapkan permintaan login SSO. Silakan coba kembali.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+    }
+
+    /**
+     * Menerima callback OAuth 2.0 dari Portal SSO (GET /auth/callback):
+     *  1. Validasi state anti Login CSRF (RISK-03)
+     *  2. Tukar authorization code -> Bearer token -> profil ternormalisasi (SsoClient)
+     *  3. Sinkronisasi 2-lapis Civitas (JIT Auto-Sync + Local Override Preserved + Guard VULN-06)
+     *  4. Sinkronisasi/Auto-Provisioning Users (role dikunci 'user' untuk akun baru — RISK-05)
+     *  5. Regenerasi sesi + rotasi CSRF + arahkan ke Dashboard
+     */
+    public function callback()
+    {
+        if (!$this->ssoClient->isEnabled()) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Integrasi SSO sedang dinonaktifkan.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        if (!empty($_GET['error'])) {
+            $errCode = mb_substr(trim((string) $_GET['error']), 0, 64);
+            $this->auditModel->log(null, 'user.sso_callback_error', ['error' => $errCode]);
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Autentikasi SSO dibatalkan atau ditolak oleh Portal SSO (' . $errCode . ').',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        $code  = isset($_GET['code']) && is_string($_GET['code']) ? trim($_GET['code']) : '';
+        $state = isset($_GET['state']) && is_string($_GET['state']) ? trim($_GET['state']) : '';
+
+        if (!$this->ssoClient->consumeAndVerifyState($state)) {
+            $this->auditModel->log(null, 'user.sso_state_mismatch');
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Token pengaman sesi SSO (state) tidak valid atau telah kedaluwarsa. Silakan ulangi login SSO.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        try {
+            $profile = $this->ssoClient->authenticateFromCode($code);
+        } catch (SsoException $e) {
+            $this->auditModel->log(null, 'user.sso_exchange_failed', [
+                'unreachable' => $e->isUnreachable(),
+                'reason'      => mb_substr($e->getMessage(), 0, 200),
+            ]);
+            $_SESSION['flash'] = [
+                'type'    => $e->isUnreachable() ? 'warning' : 'danger',
+                'message' => $e->getMessage(),
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        } catch (\Throwable $e) {
+            error_log('[Auth::callback] Unexpected SSO error: ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Terjadi kendala saat memverifikasi identitas dari Portal SSO.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        // Langkah 3: Pencocokan & Auto-Sync Civitas (menjaga Local Override Admin & blokir deleted_at)
+        try {
+            $civitasResult = $this->civitasModel->findOrSyncFromSso($profile, true);
+        } catch (\Throwable $e) {
+            error_log('[Auth::callback civitas sync] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menyinkronkan biodata civitas dari Portal SSO ke SIGMA.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        $civitasStatus = $civitasResult['status'] ?? 'error';
+        if ($civitasStatus === 'blocked_inactive') {
+            $this->auditModel->log(null, 'user.sso_blocked_inactive_civitas', [
+                'identifier' => $profile['identifier'],
+                'sso_uid'    => $profile['sso_uid'],
+            ]);
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Akses ditolak: Data civitas Anda telah dinonaktifkan oleh Administrator SIGMA. Silakan hubungi Administrator.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        if ($civitasStatus === 'blocked_admin_rebind') {
+            $this->auditModel->log(null, 'user.sso_blocked_admin_rebind', [
+                'identifier' => $profile['identifier'],
+                'sso_uid'    => $profile['sso_uid'],
+            ]);
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Pengikatan ulang otomatis untuk akun Administrator ditolak demi keamanan. Silakan masuk melalui login lokal Administrator.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        if (!in_array($civitasStatus, ['existing', 'created'], true) || empty($civitasResult['civitas'])) {
+            $this->auditModel->log(null, 'user.sso_civitas_conflict', [
+                'status'     => $civitasStatus,
+                'identifier' => $profile['identifier'],
+                'email'      => $profile['email'],
+            ]);
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal memetakan akun SSO karena alamat email sudah terdaftar pada identitas civitas lain. Hubungi Administrator.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        $civitas = $civitasResult['civitas'];
+
+        // Langkah 4: Temukan atau buat akun login SIGMA (role terkunci 'user' bagi akun baru — RISK-05)
+        try {
+            $userResult = $this->userModel->findOrCreateForSsoCivitas($civitas);
+        } catch (\Throwable $e) {
+            error_log('[Auth::callback user sync] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menyiapkan akun sesi pengguna SIGMA.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        $user = $userResult['user'] ?? null;
+        if (!in_array($userResult['status'] ?? '', ['existing', 'created'], true) || !UsersModel::isEligibleForActiveSession($user)) {
+            $this->auditModel->log($user['id'] ?? null, 'user.sso_blocked_inactive_user', [
+                'status'     => $userResult['status'] ?? 'ineligible',
+                'civitas_id' => $civitas['id'],
+            ]);
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Akun pengguna Anda sedang tidak aktif di SIGMA. Hubungi Administrator.',
+            ];
+            header('Location: ' . BASE_URL . '/auth');
+            exit;
+        }
+
+        // Langkah 5: Anti Session Fixation + Rotasi CSRF + Aktifkan Sesi
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
+        $_SESSION = [];
+        Csrf::rotate();
+
+        $_SESSION['user'] = [
+            'id'           => $user['id'],
+            'civitas_id'   => $user['civitas_id'],
+            'name'         => $user['name'],
+            'email'        => $user['email'],
+            'role'         => $user['role'],
+            'avatar_path'  => $user['avatar_path'],
+            'identifier'   => $user['civitas_identifier'] ?? $civitas['identifier'],
+            'civitas_name' => $user['civitas_name'] ?? $civitas['name'],
+            'civitas_type' => $user['civitas_type'] ?? $civitas['type'],
+            'department'   => $user['civitas_department'] ?? $civitas['department'],
+            'position'     => $user['civitas_position'] ?? $civitas['position'],
+            'phone'        => $user['civitas_phone'] ?? $civitas['phone'],
+        ];
+        $_SESSION['auth_via_sso'] = true;
+
+        $isFirstAutoSync = ($civitasStatus === 'created' || ($userResult['status'] ?? '') === 'created');
+        $this->auditModel->log(
+            $user['id'],
+            'user.sso_login',
+            [
+                'role'                    => $user['role'],
+                'identifier'              => $civitas['identifier'],
+                'sso_uid'                 => $profile['sso_uid'],
+                'auto_provisioned_civitas'=> ($civitasStatus === 'created'),
+                'auto_provisioned_user'   => (($userResult['status'] ?? '') === 'created'),
+                'rebound_sso_uid'         => !empty($civitasResult['rebound']),
+            ]
+        );
+
+        $_SESSION['flash'] = [
+            'type'    => 'success',
+            'message' => $isFirstAutoSync
+                ? 'Selamat datang, ' . $user['name'] . '! Identitas civitas Anda telah otomatis tersinkronisasi dari ' . $this->ssoClient->getProviderName() . '.'
+                : 'Selamat datang kembali, ' . $user['name'] . ' (Masuk via SSO Kampus)!',
+        ];
+
+        header('Location: ' . BASE_URL . '/documents');
+        exit;
     }
 
     /**
@@ -331,6 +576,18 @@ class Auth
                 );
 
                 $errors['general'] = 'Verifikasi gagal: Kombinasi NIM/NIP dan Email tidak ditemukan atau tidak cocok pada Master Data Civitas Kampus. Pastikan NIM/NIP dan Email sesuai dengan data yang terdaftar di Admin.';
+            } elseif (!empty($matchedCivitas['sso_uid']) && $this->ssoClient->isEnabled()) {
+                // Guard Pemisahan Jalur (RISK-07): Civitas internal terhubung SSO tidak perlu registrasi password lokal
+                $recordThrottle = true;
+                $this->auditModel->log(
+                    null,
+                    'user.register_blocked_sso_civitas',
+                    [
+                        'civitas_id' => $matchedCivitas['id'],
+                        'identifier' => $matchedCivitas['identifier'],
+                    ]
+                );
+                $errors['general'] = 'Identitas Civitas Kampus PNJ ini sudah terhubung dengan ' . $this->ssoClient->getProviderName() . ' dan tidak memerlukan registrasi manual. Silakan langsung masuk melalui tombol Masuk dengan SSO di halaman Login.';
             } else {
                 // Validasi kesesuaian domain kampus dengan kategori civitas (@gmail.com & @sigma.local bebas semua kategori)
                 $typeDomainErr = CivitasModel::validateEmailDomain($email, (string) ($matchedCivitas['type'] ?? ''));
@@ -419,13 +676,16 @@ class Auth
     }
 
     /**
-     * Mengakhiri sesi pengguna
+     * Mengakhiri sesi pengguna (termasuk Single Logout Portal SSO bila login via SSO — RISK-10)
      */
     public function logout()
     {
+        $wasViaSso = false;
+
         if (session_status() === PHP_SESSION_ACTIVE && isset($_SESSION['user'])) {
-            $userId = $_SESSION['user']['id'];
-            $this->auditModel->log($userId, 'user.logout');
+            $userId    = $_SESSION['user']['id'];
+            $wasViaSso = !empty($_SESSION['auth_via_sso']);
+            $this->auditModel->log($userId, 'user.logout', ['via_sso' => $wasViaSso]);
 
             $_SESSION = [];
             session_destroy();
@@ -440,6 +700,14 @@ class Auth
             'type'    => 'info',
             'message' => 'Anda telah berhasil keluar dari sistem.'
         ];
+
+        if ($wasViaSso) {
+            $ssoLogoutUrl = $this->ssoClient->buildSafeLogoutUrl();
+            if ($ssoLogoutUrl !== null) {
+                header('Location: ' . $ssoLogoutUrl);
+                exit;
+            }
+        }
 
         header('Location: ' . BASE_URL . '/auth');
         exit;

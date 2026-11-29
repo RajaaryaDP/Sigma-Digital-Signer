@@ -163,6 +163,19 @@ $civitasList = [
         'phone'         => '081244556677',
         'prodi_codes'   => [],
     ],
+    [
+        // Sampel Pihak Eksternal Non-SSO (Pembimbing Industri Magang — sso_uid = NULL)
+        // Belum dibuatkan baris users agar dapat diuji pada alur /auth/register!
+        'identifier'    => 'EXT-PKL-001',
+        'name'          => 'Ir. Hendrawan Kusuma',
+        'type'          => 'dosen',
+        'department_id' => null,
+        'department'    => 'PT Nusantara Teknologi Digital (Mitra Magang)',
+        'position'      => 'Pembimbing Industri Magang / PKL',
+        'email'         => 'hendrawan.pkl@gmail.com',
+        'phone'         => '081799887766',
+        'prodi_codes'   => [],
+    ],
 ];
 
 $civitasMap = []; // email => civitas_id
@@ -376,4 +389,39 @@ foreach ($usersList as $u) {
     echo "  + Inserted User [{$u['role']}]: {$u['email']} -> Civitas: {$civitasId}\n";
 }
 
-echo "Seeding completed successfully! Default password untuk semua akun: password\n";
+// 3. Sinkronisasi Awal 28 Civitas dari Portal SSO (:5001) bila server SSO sedang aktif
+//    (Menyisakan 3 akun Uji JIT Auto-Sync: 2307411009, 2307441010, 199306272018032019)
+require_once __DIR__ . '/../core/SsoClient.php';
+require_once __DIR__ . '/../models/CivitasModel.php';
+
+$ssoClient = new SsoClient();
+if ($ssoClient->hasDirectoryEndpoint() && $ssoClient->isReachable()) {
+    echo "\nMenarik katalog awal (mode=initial, 28 akun) dari " . $ssoClient->getProviderName() . "...\n";
+    try {
+        $ssoProfiles  = $ssoClient->fetchDirectory('initial');
+        $civitasModel = new CivitasModel();
+        $ssoCreated   = 0;
+        $ssoRebound   = 0;
+        $ssoExisting  = 0;
+
+        foreach ($ssoProfiles as $prof) {
+            $syncRes = $civitasModel->findOrSyncFromSso($prof, true);
+            if ($syncRes['status'] === 'created') {
+                $ssoCreated++;
+            } elseif ($syncRes['status'] === 'existing') {
+                $ssoExisting++;
+                if (!empty($syncRes['rebound'])) {
+                    $ssoRebound++;
+                }
+            }
+        }
+        echo "  + Sinkron SSO awal selesai: {$ssoCreated} baru, {$ssoRebound} tertaut SSO, {$ssoExisting} sudah ada.\n";
+    } catch (\Throwable $e) {
+        echo "  ! Sinkron SSO awal dilewati: " . $e->getMessage() . "\n";
+    }
+} else {
+    echo "\n[Info] Portal SSO (:5001) sedang tidak aktif — sinkron awal 28 civitas SSO dilewati.\n";
+    echo "       Jalankan ulang 'composer seed' saat SSO menyala, atau klik 'Sinkronkan dari SSO' pada menu Master Civitas.\n";
+}
+
+echo "\nSeeding completed successfully! Default password untuk semua akun: password\n";

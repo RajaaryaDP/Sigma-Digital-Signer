@@ -579,7 +579,7 @@ class DepartmentsModel
     }
 
     /**
-     * Cari jurusan aktif berdasarkan nama atau kode (untuk pencocokan import CSV / fallback teks)
+     * Cari jurusan aktif berdasarkan nama atau kode (untuk pencocokan import CSV / sinkronisasi SSO)
      */
     public function findDepartmentByText(?string $text): ?array
     {
@@ -597,6 +597,38 @@ class DepartmentsModel
         $stmt->execute([$clean, $clean]);
         $row = $stmt->fetch();
         return $row ?: null;
+    }
+
+    /**
+     * Mencari daftar UUID program studi aktif berdasarkan kode prodi (mis. ['TI', 'TMJ'])
+     * untuk kebutuhan Just-In-Time & sinkronisasi direktori SSO.
+     */
+    public function findStudyProgramIdsByCodes(array $codes, ?string $departmentId = null): array
+    {
+        $cleanCodes = array_values(array_unique(array_filter(
+            array_map(fn($c) => strtoupper(trim((string) $c)), $codes),
+            fn($c) => $c !== ''
+        )));
+        if (empty($cleanCodes)) {
+            return [];
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($cleanCodes), '?'));
+        $sql = "SELECT sp.id
+                FROM study_programs sp
+                INNER JOIN departments d ON sp.department_id = d.id AND d.deleted_at IS NULL
+                WHERE sp.deleted_at IS NULL
+                  AND UPPER(COALESCE(sp.code, '')) IN ({$placeholders})";
+        $params = $cleanCodes;
+
+        if ($departmentId !== null && $this->isValidUuid($departmentId)) {
+            $sql     .= ' AND sp.department_id = ?';
+            $params[] = trim($departmentId);
+        }
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return array_values($stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 }
 
