@@ -9,10 +9,13 @@ require_once __DIR__ . '/SignatureImageValidator.php';
 require_once __DIR__ . '/StoragePath.php';
 
 use setasign\Fpdi\Fpdi;
+use setasign\Fpdi\PdfParser\CrossReference\CrossReferenceException as FpdiCrossReferenceException;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
 use chillerlan\QRCode\Output\QROutputInterface;
 use PdfDecompressor\Normalizer;
+use PdfDecompressor\CrossReference\CrossReferenceReader as DecompressorCrossReferenceReader;
+use PdfDecompressor\Exception\EncryptionNotSupportedException;
 
 /**
  * Service: Generator Dokumen PDF Final & Stamping Tanda Tangan (Task 9)
@@ -22,6 +25,180 @@ use PdfDecompressor\Normalizer;
  */
 class PdfStamper
 {
+    /** Batas maksimal ukuran hasil normalisasi dekompresi PDF (anti PDF-bomb / memory exhaustion) */
+    private const MAX_NORMALIZED_PDF_BYTES = 52428800; // 50 MB
+
+    /** Batas maksimal jumlah halaman PDF yang diizinkan */
+    private const MAX_PDF_PAGES = 500;
+
+    /** Pesan standar penolakan berkas PDF terproteksi kata sandi / terenkripsi */
+    private const MSG_ENCRYPTED_PDF = 'Berkas PDF terproteksi kata sandi atau terenkripsi tidak dapat diproses. Silakan hapus proteksi kata sandi terlebih dahulu lalu unggah ulang.';
+
+    /**
+     * Memvalidasi kompatibilitas berkas PDF unggahan terhadap pipeline stamping FPDI (BUG-29).
+     * Menolak PDF terenkripsi/berpassword, rusak/korup, halaman kosong/melebihi batas,
+     * atau struktur kompresi yang gagal dinormalisasi sebelum berkas disimpan ke database.
+     *
+     * @param string $pdfPath Path absolut berkas PDF sementara / sumber
+     * @return string|null Null jika valid & siap distempel; pesan error ramah pengguna jika ditolak
+     */
+    public static function validateSourcePdf(string $pdfPath): ?string
+    {
+        if (!is_file($pdfPath) || !is_readable($pdfPath)) {
+            return 'Berkas PDF tidak dapat dibaca oleh server.';
+        }
+
+        $pdfBytes = @file_get_contents($pdfPath);
+        if ($pdfBytes === false || $pdfBytes === '' || strncmp($pdfBytes, '%PDF-', 5) !== 0) {
+            return 'Struktur berkas PDF tidak valid atau rusak. Pastikan berkas benar-benar berformat PDF yang utuh.';
+        }
+
+        // 1. Deteksi enkripsi / proteksi kata sandi SEBELUM menjalankan Normalizer
+        if (self::isEncryptedPdfBytes($pdfBytes)) {
+            return self::MSG_ENCRYPTED_PDF;
+        }
+
+        $normalizedTempPath = null;
+
+        try {
+            $effectiveSourcePdf = $pdfPath;
+            $alreadyNormalized  = false;
+
+            if (class_exists('\PdfDecompressor\Normalizer') && Normalizer::isCompressed($pdfBytes)) {
+                try {
+                    $normalizedTempPath = self::normalizePdfToTempFile($pdfBytes);
+                    $effectiveSourcePdf = $normalizedTempPath;
+                    $alreadyNormalized  = true;
+                } catch (\Throwable $ne) {
+                    if (self::isEncryptionException($ne)) {
+                        return self::MSG_ENCRYPTED_PDF;
+                    }
+                    error_log('[PdfStamper::validateSourcePdf] Normalizer gagal awal: ' . $ne->getMessage());
+                    // Tetap lanjut uji langsung ke FPDI jika deteksi heuristik isCompressed tidak diperlukan
+                }
+            }
+
+            $pdf = new Fpdi();
+            try {
+                $pageCount = $pdf->setSourceFile($effectiveSourcePdf);
+            } catch (\Throwable $fe) {
+                if (self::isEncryptionException($fe)) {
+                    return self::MSG_ENCRYPTED_PDF;
+                }
+
+                // Fallback normalisasi jika FPDI menolak PDF mentah yang belum sempat dinormalisasi
+                if (!$alreadyNormalized && class_exists('\PdfDecompressor\Normalizer')) {
+                    $normalizedTempPath = self::normalizePdfToTempFile($pdfBytes);
+                    $pdf = new Fpdi();
+                    $pageCount = $pdf->setSourceFile($normalizedTempPath);
+                } else {
+                    throw $fe;
+                }
+            }
+
+            if ($pageCount < 1) {
+                return 'Berkas PDF tidak memiliki halaman yang valid.';
+            }
+            if ($pageCount > self::MAX_PDF_PAGES) {
+                return 'Jumlah halaman berkas PDF melebihi batas maksimal sistem (' . self::MAX_PDF_PAGES . ' halaman).';
+            }
+
+            // Uji impor halaman pertama (dan halaman terakhir bila multi-halaman) beserta dimensinya
+            $pagesToProbe = ($pageCount > 1) ? [1, $pageCount] : [1];
+            foreach ($pagesToProbe as $probePage) {
+                $tplId = $pdf->importPage($probePage);
+                $size  = $pdf->getTemplateSize($tplId);
+                if (empty($size) || (float) ($size['width'] ?? 0) <= 0 || (float) ($size['height'] ?? 0) <= 0) {
+                    return 'Dimensi halaman berkas PDF tidak valid atau tidak dapat dibaca.';
+                }
+            }
+
+            return null;
+        } catch (\Throwable $e) {
+            if (self::isEncryptionException($e)) {
+                return self::MSG_ENCRYPTED_PDF;
+            }
+            error_log('[PdfStamper::validateSourcePdf] Berkas PDF ditolak: ' . $e->getMessage());
+            return 'Berkas PDF tidak dapat diproses oleh sistem stamping (rusak, korup, atau menggunakan struktur PDF yang tidak didukung). Silakan ekspor ulang dokumen ke format PDF standar tanpa kata sandi.';
+        } finally {
+            if ($normalizedTempPath !== null && file_exists($normalizedTempPath)) {
+                @unlink($normalizedTempPath);
+            }
+        }
+    }
+
+    /**
+     * Memeriksa apakah berkas PDF sumber mendeklarasikan kamus /Encrypt pada trailer
+     * atau cross-reference stream (berlaku untuk PDF 1.4 klasik maupun PDF 1.5+ terkompresi).
+     */
+    private static function isEncryptedPdfBytes(string $pdfBytes): bool
+    {
+        if (class_exists('\PdfDecompressor\CrossReference\CrossReferenceReader')) {
+            try {
+                $reader = new DecompressorCrossReferenceReader();
+                $table  = $reader->read($pdfBytes);
+                if ($table->getTrailer()->has('Encrypt')) {
+                    return true;
+                }
+            } catch (\Throwable $e) {
+                try {
+                    $reader = new DecompressorCrossReferenceReader();
+                    $table  = $reader->rebuild($pdfBytes);
+                    if ($table->getTrailer()->has('Encrypt')) {
+                        return true;
+                    }
+                } catch (\Throwable $re) {
+                    // Lanjut ke deteksi parser utama FPDI/Normalizer
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Memeriksa apakah exception berasal dari berkas PDF terenkripsi / berpassword.
+     */
+    private static function isEncryptionException(\Throwable $e): bool
+    {
+        if ($e instanceof EncryptionNotSupportedException) {
+            return true;
+        }
+        if ($e instanceof FpdiCrossReferenceException && $e->getCode() === FpdiCrossReferenceException::ENCRYPTED) {
+            return true;
+        }
+        return stripos($e->getMessage(), 'encrypt') !== false;
+    }
+
+    /**
+     * Mendekompresi PDF 1.5+ (XRef stream / ObjStm) ke berkas sementara PDF 1.4 klasik
+     * dengan pembatasan ukuran hasil dekompresi agar aman terhadap PDF bomb.
+     */
+    private static function normalizePdfToTempFile(string $pdfBytes): string
+    {
+        if (!class_exists('\PdfDecompressor\Normalizer')) {
+            throw new \RuntimeException('Modul normalisasi PDF tidak tersedia.');
+        }
+
+        $normalizer      = new Normalizer();
+        $normalizedBytes = $normalizer->normalize($pdfBytes);
+        $normalizedLen   = strlen($normalizedBytes);
+
+        if ($normalizedLen === 0) {
+            throw new \RuntimeException('Hasil normalisasi berkas PDF kosong.');
+        }
+        if ($normalizedLen > self::MAX_NORMALIZED_PDF_BYTES) {
+            throw new \RuntimeException('Ukuran struktur internal PDF setelah dekompresi melebihi batas aman server.');
+        }
+
+        $tempPath = sys_get_temp_dir() . '/sigma_norm_' . uniqid('', true) . '.pdf';
+        if (@file_put_contents($tempPath, $normalizedBytes) === false) {
+            @unlink($tempPath);
+            throw new \RuntimeException('Gagal menulis berkas sementara normalisasi PDF.');
+        }
+
+        return $tempPath;
+    }
     /**
      * Stamping tanda tangan dan QR Code ke dokumen PDF asli.
      *
@@ -92,19 +269,27 @@ class PdfStamper
 
         try {
             // Mitigasi FPDI Free Parser: PDF 1.5+ dengan Object Streams (/ObjStm) atau compressed XRef streams
-            // ditolak oleh parser FPDI gratis bawaan Setasign. Lakukan normalisasi dekompresi otomatis
-            // menjadi struktur PDF 1.4 classic xref table agar kompatibel tanpa ketergantungan binary eksternal.
-            $effectiveSourcePdf = $sourcePdfPath;
+            // ditolak oleh parser FPDI gratis bawaan Setasign. Lakukan pemeriksaan enkripsi terlebih dahulu,
+            // lalu normalisasi dekompresi otomatis menjadi PDF 1.4 classic xref table dengan batas ukuran aman.
             $pdfBytes = @file_get_contents($sourcePdfPath);
-            if ($pdfBytes !== false && class_exists('\PdfDecompressor\Normalizer') && Normalizer::isCompressed($pdfBytes)) {
+            if ($pdfBytes === false || $pdfBytes === '') {
+                return ['success' => false, 'message' => 'Berkas PDF asli tidak dapat dibaca oleh server.'];
+            }
+            if (self::isEncryptedPdfBytes($pdfBytes)) {
+                return ['success' => false, 'message' => self::MSG_ENCRYPTED_PDF];
+            }
+
+            $effectiveSourcePdf = $sourcePdfPath;
+            $alreadyNormalized  = false;
+            if (class_exists('\PdfDecompressor\Normalizer') && Normalizer::isCompressed($pdfBytes)) {
                 try {
-                    $normalizer = new Normalizer();
-                    $normalizedTempPath = sys_get_temp_dir() . '/sigma_norm_' . uniqid('', true) . '.pdf';
-                    $normalizer->normalizeFile($sourcePdfPath, $normalizedTempPath);
-                    if (file_exists($normalizedTempPath) && filesize($normalizedTempPath) > 0) {
-                        $effectiveSourcePdf = $normalizedTempPath;
-                    }
+                    $normalizedTempPath = self::normalizePdfToTempFile($pdfBytes);
+                    $effectiveSourcePdf = $normalizedTempPath;
+                    $alreadyNormalized  = true;
                 } catch (\Throwable $ne) {
+                    if (self::isEncryptionException($ne)) {
+                        return ['success' => false, 'message' => self::MSG_ENCRYPTED_PDF];
+                    }
                     error_log("Peringatan Normalizer PDF decompressor gagal [{$documentId}]: " . $ne->getMessage());
                 }
             }
@@ -117,16 +302,26 @@ class PdfStamper
             try {
                 $pageCount = $pdf->setSourceFile($effectiveSourcePdf);
             } catch (\Throwable $fe) {
+                if (self::isEncryptionException($fe)) {
+                    return ['success' => false, 'message' => self::MSG_ENCRYPTED_PDF];
+                }
                 // Jika masih ditolak FPDI dan belum pernah dinormalisasi, lakukan normalisasi sebagai fallback
-                if ($effectiveSourcePdf === $sourcePdfPath && class_exists('\PdfDecompressor\Normalizer')) {
-                    $normalizer = new Normalizer();
-                    $normalizedTempPath = sys_get_temp_dir() . '/sigma_norm_' . uniqid('', true) . '.pdf';
-                    $normalizer->normalizeFile($sourcePdfPath, $normalizedTempPath);
+                if (!$alreadyNormalized && class_exists('\PdfDecompressor\Normalizer')) {
+                    $normalizedTempPath = self::normalizePdfToTempFile($pdfBytes);
+                    $pdf = new Fpdi();
+                    $pdf->SetAutoPageBreak(false);
                     $pageCount = $pdf->setSourceFile($normalizedTempPath);
                     $effectiveSourcePdf = $normalizedTempPath;
                 } else {
                     throw $fe;
                 }
+            }
+
+            if ($pageCount < 1 || $pageCount > self::MAX_PDF_PAGES) {
+                return [
+                    'success' => false,
+                    'message' => 'Jumlah halaman berkas PDF tidak valid atau melebihi batas maksimal (' . self::MAX_PDF_PAGES . ' halaman).'
+                ];
             }
 
             // Kelompokkan tanda tangan per nomor halaman (dengan batasan maksimal halaman PDF)
@@ -438,9 +633,12 @@ class PdfStamper
 
         } catch (\Throwable $e) {
             error_log("Kesalahan fatal saat stamping PDF [{$documentId}]: " . $e->getMessage());
+            $safeMessage = self::isEncryptionException($e)
+                ? self::MSG_ENCRYPTED_PDF
+                : 'Terjadi kendala teknis saat menerbitkan berkas PDF final berstempel (struktur PDF mungkin rusak atau tidak didukung). Silakan gunakan berkas PDF standar tanpa proteksi kata sandi.';
             return [
                 'success' => false,
-                'message' => 'Terjadi kesalahan sistem saat memproses stamping berkas PDF: ' . $e->getMessage()
+                'message' => $safeMessage
             ];
         } finally {
             if ($normalizedTempPath !== null && file_exists($normalizedTempPath)) {

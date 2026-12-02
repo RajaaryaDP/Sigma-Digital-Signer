@@ -29,6 +29,29 @@ foreach ($signers as $s) {
     }
 }
 
+// Deteksi apakah dokumen dibatalkan oleh Administrator di tengah tahap penandatanganan (BUG-30)
+$adminCancelLog  = null;
+$hasApproveAudit = false;
+if (!empty($auditLog)) {
+    foreach ($auditLog as $logItem) {
+        if (($logItem['action'] ?? '') === 'document.cancel' && $adminCancelLog === null) {
+            $adminCancelLog = $logItem;
+        }
+        if (($logItem['action'] ?? '') === 'document.approve') {
+            $hasApproveAudit = true;
+        }
+    }
+}
+$isAdminCancelledSigning = ($doc['status'] === 'rejected' && !$declinedSigner && (
+    $adminCancelLog !== null
+    || $hasApproveAudit
+    || !empty($signatures)
+    || ($doc['signature_type'] ?? '') === 'single'
+));
+if ($isAdminCancelledSigning) {
+    $curBadge = ['class' => 'badge-sigma-danger', 'label' => 'Dokumen Dibatalkan', 'icon' => 'bi-slash-circle-fill'];
+}
+
 // Indeks tanda tangan terpasang
 $signaturesByDocSigner = [];
 $signaturesByUser      = [];
@@ -108,19 +131,23 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
             </div>
         </div>
 
-        <!-- Banner Penolakan (Jika status rejected) -->
+        <!-- Banner Penolakan / Pembatalan (Jika status rejected) -->
         <?php if ($doc['status'] === 'rejected'): ?>
             <div class="alert alert-danger alert-sigma mt-4 mb-0 d-flex align-items-start gap-3" role="alert"
                  style="background: var(--sigma-danger-bg); border-color: #fecaca; color: var(--sigma-danger-text-dark);">
-                <i class="bi bi-x-circle-fill fs-5 mt-1"></i>
+                <i class="bi <?= $isAdminCancelledSigning ? 'bi-slash-circle-fill' : 'bi-x-circle-fill' ?> fs-5 mt-1"></i>
                 <div>
-                    <div class="fw-bold mb-1">Dokumen Ditolak</div>
+                    <div class="fw-bold mb-1"><?= $isAdminCancelledSigning ? 'Dokumen Dibatalkan oleh Administrator' : 'Dokumen Ditolak' ?></div>
                     <p class="mb-1 small">
-                        <strong>Alasan Penolakan:</strong> <?= nl2br(htmlspecialchars($doc['rejection_reason'] ?: 'Tidak ada keterangan spesifik.', ENT_QUOTES, 'UTF-8')) ?>
+                        <strong><?= $isAdminCancelledSigning ? 'Alasan Pembatalan:' : 'Alasan Penolakan:' ?></strong> <?= nl2br(htmlspecialchars($doc['rejection_reason'] ?: 'Tidak ada keterangan spesifik.', ENT_QUOTES, 'UTF-8')) ?>
                     </p>
                     <?php if ($declinedSigner): ?>
                         <small class="d-block mb-1 opacity-75">
                             Ditolak oleh penandatangan: <strong><?= htmlspecialchars($declinedSigner['signer_name'], ENT_QUOTES, 'UTF-8') ?></strong> (<?= htmlspecialchars($declinedSigner['role_title'] ?: ($declinedSigner['signer_position'] ?: 'Penandatangan'), ENT_QUOTES, 'UTF-8') ?>)
+                        </small>
+                    <?php elseif ($isAdminCancelledSigning): ?>
+                        <small class="d-block mb-1 opacity-75">
+                            Dibatalkan pada tahap penandatanganan oleh: <strong><?= htmlspecialchars($adminCancelLog['user_name'] ?? 'Administrator', ENT_QUOTES, 'UTF-8') ?></strong><?= !empty($adminCancelLog['created_at']) ? ' pada ' . date('d F Y, H:i', strtotime($adminCancelLog['created_at'])) . ' WIB' : '' ?>
                         </small>
                     <?php elseif (!empty($doc['reviewed_at'])): ?>
                         <small class="d-block mb-1 opacity-75">
@@ -128,7 +155,7 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                         </small>
                     <?php endif; ?>
                     <small class="d-block mb-2 opacity-75">
-                        Dokumen yang ditolak tidak dapat diedit. Silakan ajukan berkas baru.
+                        Dokumen yang <?= $isAdminCancelledSigning ? 'dibatalkan' : 'ditolak' ?> tidak dapat diedit dan seluruh tanda tangan sebelumnya tidak berlaku. Silakan ajukan berkas baru.
                     </small>
                     <?php if ($isOwner): ?>
                         <a href="<?= BASE_URL ?>/documents/create" class="btn-sigma-danger btn-sigma-sm">
@@ -150,10 +177,10 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                 if ($doc['status'] === 'pending_review') {
                     $s2Class = 'active';
                     $s2Icon  = '<i class="bi bi-hourglass-split"></i>';
-                } elseif (in_array($doc['status'], ['approved', 'signing', 'completed']) || ($doc['status'] === 'rejected' && $declinedSigner)) {
+                } elseif (in_array($doc['status'], ['approved', 'signing', 'completed']) || ($doc['status'] === 'rejected' && ($declinedSigner || $isAdminCancelledSigning))) {
                     $s2Class = 'done';
                     $s2Icon  = '<i class="bi bi-check-lg"></i>';
-                } elseif ($doc['status'] === 'rejected' && !$declinedSigner) {
+                } elseif ($doc['status'] === 'rejected' && !$declinedSigner && !$isAdminCancelledSigning) {
                     $s2Class = 'danger';
                     $s2Icon  = '<i class="bi bi-x-lg"></i>';
                 }
@@ -166,7 +193,7 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                 } elseif ($doc['status'] === 'completed') {
                     $s3Class = 'done';
                     $s3Icon  = '<i class="bi bi-check-lg"></i>';
-                } elseif ($doc['status'] === 'rejected' && $declinedSigner) {
+                } elseif ($doc['status'] === 'rejected' && ($declinedSigner || $isAdminCancelledSigning)) {
                     $s3Class = 'danger';
                     $s3Icon  = '<i class="bi bi-x-lg"></i>';
                 }
@@ -401,7 +428,11 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
         <?php endif; ?>
 
         <!-- Pratinjau Dokumen PDF Interaktif + Overlay Kotak Slot & Tanda Tangan -->
-        <?php $isCompletedDoc = ($doc['status'] === 'completed'); ?>
+        <?php
+            $hasFinalStampedPdf = isset($hasFinalStampedPdf)
+                ? (bool) $hasFinalStampedPdf
+                : ($doc['status'] === 'completed' && !empty($doc['final_file_path']));
+        ?>
         <div class="card-sigma mb-4" id="pdfPreviewSection">
             <div class="card-sigma-header flex-wrap py-2 px-3">
                 <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -409,9 +440,13 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                         <i class="bi bi-file-earmark-pdf text-danger"></i>
                         <span>Pratinjau Lembar Berkas & Slot</span>
                     </span>
-                    <?php if ($isCompletedDoc): ?>
+                    <?php if ($hasFinalStampedPdf): ?>
                         <span class="badge-sigma badge-sigma-success" style="font-size: 0.7rem;">
                             <i class="bi bi-patch-check-fill"></i> PDF Final Berstempel
+                        </span>
+                    <?php elseif ($doc['status'] === 'completed'): ?>
+                        <span class="badge-sigma badge-sigma-warning" style="font-size: 0.7rem;">
+                            <i class="bi bi-exclamation-triangle-fill"></i> PDF Final Belum Tersedia
                         </span>
                     <?php else: ?>
                         <span class="badge-sigma badge-sigma-purple" style="font-size: 0.7rem;">
@@ -566,11 +601,11 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                                             : ($matchedSig['signer_position_snapshot'] ?? '');
                                     ?>
                                     <div id="detailSlot_<?= htmlspecialchars($s['id'], ENT_QUOTES, 'UTF-8') ?>"
-                                         class="position-absolute rounded text-center overflow-hidden <?= ($sp !== $initialPreviewPage) ? 'd-none' : '' ?> <?= $isCompletedDoc ? '' : 'bg-white shadow-sm' ?>"
+                                         class="position-absolute rounded text-center overflow-hidden <?= ($sp !== $initialPreviewPage) ? 'd-none' : '' ?> <?= $hasFinalStampedPdf ? '' : 'bg-white shadow-sm' ?>"
                                          data-page="<?= $sp ?>"
                                          style="left: <?= $sx ?>%; top: <?= $sy ?>%; width: <?= $sw ?>%; height: <?= $sh ?>%;
-                                                border: <?= $isCompletedDoc ? '1.5px dashed #166534' : '2px solid #166534' ?> !important;
-                                                background-color: <?= $isCompletedDoc ? 'rgba(220, 252, 231, 0.14)' : '#ffffff' ?>;
+                                                border: <?= $hasFinalStampedPdf ? '1.5px dashed #166534' : '2px solid #166534' ?> !important;
+                                                background-color: <?= $hasFinalStampedPdf ? 'rgba(220, 252, 231, 0.14)' : '#ffffff' ?>;
                                                 z-index: <?= $isMineSlot ? 22 : 16 ?>; pointer-events: auto; transition: box-shadow 0.25s ease;"
                                          title="Tahap <?= (int) $s['step_order'] ?>: Telah ditandatangani oleh <?= htmlspecialchars($matchedSig['signer_name_snapshot'], ENT_QUOTES, 'UTF-8') ?>">
                                         <span class="position-absolute top-0 start-0 m-1 px-1 py-0 rounded-pill fw-semibold text-truncate"
@@ -578,7 +613,7 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                                             <i class="bi bi-check-circle-fill me-1"></i>Tahap <?= (int) $s['step_order'] ?> &bull; <?= $isMineSlot ? 'Tanda Tangan Anda' : 'Tertanda' ?>
                                         </span>
 
-                                        <div class="w-100 h-100 position-relative <?= $isCompletedDoc ? 'd-none completed-fallback-inner' : 'd-flex' ?> align-items-stretch">
+                                        <div class="w-100 h-100 position-relative <?= $hasFinalStampedPdf ? 'd-none completed-fallback-inner' : 'd-flex' ?> align-items-stretch">
                                             <div class="d-flex flex-column <?= $isSigQrOnly ? 'justify-content-center' : 'justify-content-end' ?>" style="width: 58%; padding: 14px 3px 3px 4px; min-width: 0;">
                                                 <?php if (!$isSigQrOnly): ?>
                                                     <div class="position-relative flex-grow-1" style="min-height: 0;">
@@ -695,17 +730,17 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                                             : ($sig['signer_position_snapshot'] ?? '');
                                     ?>
                                     <div id="detailSig_<?= htmlspecialchars($sig['id'], ENT_QUOTES, 'UTF-8') ?>"
-                                         class="position-absolute rounded text-center overflow-hidden <?= ($sp !== $initialPreviewPage) ? 'd-none' : '' ?> <?= $isCompletedDoc ? '' : 'bg-white shadow-sm' ?>"
+                                         class="position-absolute rounded text-center overflow-hidden <?= ($sp !== $initialPreviewPage) ? 'd-none' : '' ?> <?= $hasFinalStampedPdf ? '' : 'bg-white shadow-sm' ?>"
                                          data-page="<?= $sp ?>"
                                          style="left: <?= $sx ?>%; top: <?= $sy ?>%; width: <?= $sw ?>%; height: <?= $sh ?>%;
-                                                border: <?= $isCompletedDoc ? '1.5px dashed #166534' : '2px solid #166534' ?> !important;
-                                                background-color: <?= $isCompletedDoc ? 'rgba(220, 252, 231, 0.14)' : '#ffffff' ?>;
+                                                border: <?= $hasFinalStampedPdf ? '1.5px dashed #166534' : '2px solid #166534' ?> !important;
+                                                background-color: <?= $hasFinalStampedPdf ? 'rgba(220, 252, 231, 0.14)' : '#ffffff' ?>;
                                                 z-index: 16; pointer-events: auto;">
                                         <span class="position-absolute top-0 start-0 m-1 px-1 py-0 rounded-pill fw-semibold"
                                               style="font-size: 0.52rem; z-index: 5; background: var(--sigma-success-bg); color: var(--sigma-success-text); border: 1px solid #bbf7d0;">
                                             <i class="bi bi-check-circle-fill me-1"></i>Tertanda
                                         </span>
-                                        <div class="w-100 h-100 position-relative <?= $isCompletedDoc ? 'd-none completed-fallback-inner' : 'd-flex' ?> align-items-stretch">
+                                        <div class="w-100 h-100 position-relative <?= $hasFinalStampedPdf ? 'd-none completed-fallback-inner' : 'd-flex' ?> align-items-stretch">
                                             <div class="d-flex flex-column <?= $isSigQrOnly ? 'justify-content-center' : 'justify-content-end' ?>" style="width: 58%; padding: 14px 3px 3px 4px; min-width: 0;">
                                                 <?php if (!$isSigQrOnly): ?>
                                                     <div class="position-relative flex-grow-1" style="min-height: 0;">
@@ -746,9 +781,11 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
     <!-- Kolom Kanan (4/12): Panel Tindakan Anda (Tanpa Minta Revisi), Integritas SHA-256, & Jejak Audit -->
     <div class="col-lg-4">
         <?php
+            $canAdminCancelSigning = ($isAdmin && in_array($doc['status'], ['approved', 'signing'], true));
             $hasActionPanel = ($doc['status'] === 'draft' && $isOwner)
                 || ($doc['status'] === 'pending_review' && $isOwner)
                 || ($isAdmin && $doc['status'] === 'pending_review')
+                || $canAdminCancelSigning
                 || (!$isAdmin && $mySigner && in_array($doc['status'], ['signing', 'completed']))
                 || ($doc['status'] === 'completed');
         ?>
@@ -761,6 +798,8 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                 </span>
                 <?php if ($isAdmin && $doc['status'] === 'pending_review'): ?>
                     <span class="badge-sigma badge-sigma-warning">Review Admin</span>
+                <?php elseif ($canAdminCancelSigning): ?>
+                    <span class="badge-sigma badge-sigma-purple">Kontrol Admin</span>
                 <?php elseif ($isCanSignNow): ?>
                     <span class="badge-sigma badge-sigma-warning">Giliran TTD</span>
                 <?php endif; ?>
@@ -775,6 +814,15 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                     </button>
                     <button type="button" class="btn-sigma-outline w-100 text-danger" data-bs-toggle="modal" data-bs-target="#modalReject">
                         <i class="bi bi-x-circle"></i> Tolak Berkas
+                    </button>
+                <?php endif; ?>
+
+                <?php if ($canAdminCancelSigning): ?>
+                    <p class="small mb-2" style="color: var(--text-muted);">
+                        Hentikan proses penandatanganan apabila penandatangan berhalangan tetap atau berkas perlu dibatalkan secara permanen.
+                    </p>
+                    <button type="button" class="btn-sigma-outline w-100 text-danger" data-bs-toggle="modal" data-bs-target="#modalCancelSigning">
+                        <i class="bi bi-slash-circle"></i> Batalkan Proses TTD
                     </button>
                 <?php endif; ?>
 
@@ -880,7 +928,7 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                     <?php if (!empty($doc['reviewed_at'])): ?>
                     <li class="border-top pt-3" style="border-color: var(--border-subtle) !important;">
                         <span class="d-block mb-1" style="font-size: 0.75rem; color: var(--text-muted);">Status Review Admin</span>
-                        <?php $isAdminRejected = ($doc['status'] === 'rejected' && !$declinedSigner); ?>
+                        <?php $isAdminRejected = ($doc['status'] === 'rejected' && !$declinedSigner && !$isAdminCancelledSigning); ?>
                         <span class="badge-sigma <?= $isAdminRejected ? 'badge-sigma-danger' : 'badge-sigma-success' ?>">
                             <i class="bi <?= $isAdminRejected ? 'bi-x-circle' : 'bi-check2-circle' ?>"></i>
                             <?= $isAdminRejected ? 'Ditolak' : 'Disetujui' ?>
@@ -918,6 +966,7 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                                 'document.withdraw'        => ['label' => 'Pengajuan Ditarik ke Draft', 'tone' => 'warning', 'icon' => 'bi-arrow-counterclockwise'],
                                 'document.approve'         => ['label' => 'Disetujui Administrator', 'tone' => 'success', 'icon' => 'bi-check2-circle'],
                                 'document.reject'          => ['label' => 'Ditolak Administrator', 'tone' => 'danger', 'icon' => 'bi-x-circle'],
+                                'document.cancel'          => ['label' => 'Proses TTD Dibatalkan Administrator', 'tone' => 'danger', 'icon' => 'bi-slash-circle'],
                                 'document.signed'          => ['label' => 'Tanda Tangan Dibubuhkan', 'tone' => 'purple', 'icon' => 'bi-pen-fill'],
                                 'document.step_advanced'   => ['label' => 'Giliran Jenjang Dialihkan', 'tone' => 'purple', 'icon' => 'bi-arrow-right-circle'],
                                 'document.completed'       => ['label' => 'Alur Pengesahan Selesai', 'tone' => 'success', 'icon' => 'bi-patch-check-fill'],
@@ -1062,6 +1111,49 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                     <button type="button" class="btn-sigma-outline btn-sigma-sm" data-bs-dismiss="modal">Batal</button>
                     <button type="submit" class="btn-sigma-danger btn-sigma-sm">
                         <i class="bi bi-x-lg"></i> Konfirmasi Tolak Dokumen
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if (!empty($canAdminCancelSigning)): ?>
+<!-- Modal Pembatalan Proses Penandatanganan oleh Administrator (BUG-30) -->
+<div class="modal fade modal-sigma" id="modalCancelSigning" tabindex="-1" aria-labelledby="modalCancelSigningLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header text-white" style="background: var(--sigma-danger-text);">
+                <h5 class="modal-title fs-6 fw-bold" id="modalCancelSigningLabel">
+                    <i class="bi bi-slash-circle-fill me-2"></i> Batalkan Proses Penandatanganan
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="<?= BASE_URL ?>/documents/<?= htmlspecialchars($doc['id'], ENT_QUOTES, 'UTF-8') ?>/cancel" method="POST">
+                <?= Csrf::field() ?>
+                <div class="modal-body p-4">
+                    <div class="alert alert-sigma py-2 px-3 small mb-3 d-flex align-items-start gap-2"
+                         style="background: var(--sigma-danger-bg); border-color: #fecaca; color: var(--sigma-danger-text-dark);">
+                        <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+                        <div>
+                            Pembatalan bersifat permanen. Seluruh antrean penandatangan akan dihentikan, tanda tangan yang sudah dibubuhkan sebelumnya menjadi tidak berlaku pada verifikasi QR, dan pengaju perlu mengajukan ulang dokumen baru.
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="cancel_reason" class="sigma-form-label d-block">
+                            Alasan Pembatalan <span class="text-danger">*</span>
+                        </label>
+                        <textarea class="form-control sigma-input" id="cancel_reason" name="cancel_reason" rows="3"
+                                  minlength="10" maxlength="2000"
+                                  placeholder="Contoh: Penandatangan Tahap 2 berhalangan tetap / pensiun, pengaju diminta mengajukan ulang dengan pejabat pengganti." required></textarea>
+                        <div class="form-text small" style="color: var(--text-muted);">Minimal 10 karakter. Alasan dicatat permanen pada arsip dokumen dan jejak audit.</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top py-2 px-3" style="background: var(--sigma-tint-50); border-color: var(--border-subtle) !important;">
+                    <button type="button" class="btn-sigma-outline btn-sigma-sm" data-bs-dismiss="modal">Tutup</button>
+                    <button type="submit" class="btn-sigma-danger btn-sigma-sm">
+                        <i class="bi bi-slash-circle"></i> Konfirmasi Batalkan Dokumen
                     </button>
                 </div>
             </form>

@@ -320,6 +320,34 @@ class Civitas
             exit;
         }
 
+        // Guard BUG-30: Cegah deadlock dokumen jika civitas masih memegang antrean tanda tangan aktif
+        $activeAssignments = $this->civitasModel->getActiveSigningAssignments($id, 3);
+        if (($activeAssignments['count'] ?? 0) > 0) {
+            $activeCount  = (int) $activeAssignments['count'];
+            $sampleTitles = [];
+            foreach ($activeAssignments['documents'] as $activeDoc) {
+                $docTitle = trim((string) ($activeDoc['title'] ?? ''));
+                if ($docTitle !== '') {
+                    $sampleTitles[] = '"' . $docTitle . '"';
+                }
+            }
+            $titleSuffix = '';
+            if (!empty($sampleTitles)) {
+                $titleSuffix = ' (' . implode(', ', $sampleTitles)
+                    . ($activeCount > count($sampleTitles) ? ', dan ' . ($activeCount - count($sampleTitles)) . ' lainnya' : '')
+                    . ')';
+            }
+
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Data civitas "' . $civitas['name'] . '" tidak dapat dihapus karena masih terdaftar sebagai penandatangan pada '
+                    . $activeCount . ' dokumen aktif' . $titleSuffix
+                    . '. Selesaikan atau batalkan proses penandatanganan dokumen terkait terlebih dahulu.'
+            ];
+            header('Location: ' . BASE_URL . '/civitas');
+            exit;
+        }
+
         try {
             $deactivatedUsers = 0;
             $this->civitasModel->delete($id, $deactivatedUsers);
@@ -343,6 +371,11 @@ class Civitas
             $_SESSION['flash'] = [
                 'type'    => 'success',
                 'message' => 'Data civitas "' . $civitas['name'] . '" (' . $civitas['identifier'] . ')' . $suffix
+            ];
+        } catch (\RuntimeException $e) {
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => $e->getMessage()
             ];
         } catch (\Throwable $e) {
             error_log('[Civitas::delete] ' . $e->getMessage());

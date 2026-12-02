@@ -302,6 +302,84 @@ class CivitasModel
     }
 
     /**
+     * Menghitung jumlah dokumen aktif (pending_review / approved / signing) di mana
+     * akun users tertaut pada civitas ini masih memegang tugas penandatanganan
+     * berstatus 'pending' atau 'waiting' (BUG-30).
+     * Dokumen berstatus 'draft' sengaja tidak dihitung karena belum diajukan.
+     */
+    public function countActiveSigningAssignments(string $civitasId): int
+    {
+        $cleanId = trim(str_replace("\0", '', mb_scrub($civitasId, 'UTF-8')));
+        if ($cleanId === '') {
+            return 0;
+        }
+
+        $stmt = $this->db->prepare(
+            "SELECT COUNT(*)
+             FROM documents d
+             WHERE d.deleted_at IS NULL
+               AND d.status IN ('pending_review', 'approved', 'signing')
+               AND EXISTS (
+                   SELECT 1
+                   FROM document_signers ds
+                   INNER JOIN users u ON u.id = ds.user_id AND u.deleted_at IS NULL
+                   WHERE ds.document_id = d.id
+                     AND ds.deleted_at IS NULL
+                     AND ds.status IN ('pending', 'waiting')
+                     AND u.civitas_id = ?
+               )"
+        );
+        $stmt->execute([$cleanId]);
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Mengambil ringkasan dokumen aktif yang masih menunggu tanda tangan civitas ini
+     * (total jumlah + maksimal $limit contoh judul dokumen untuk pesan peringatan Admin).
+     *
+     * @return array{count: int, documents: array<int, array<string, mixed>>}
+     */
+    public function getActiveSigningAssignments(string $civitasId, int $limit = 3): array
+    {
+        $cleanId = trim(str_replace("\0", '', mb_scrub($civitasId, 'UTF-8')));
+        if ($cleanId === '') {
+            return ['count' => 0, 'documents' => []];
+        }
+
+        $count = $this->countActiveSigningAssignments($cleanId);
+        if ($count === 0) {
+            return ['count' => 0, 'documents' => []];
+        }
+
+        $safeLimit = max(1, min(10, $limit));
+        $stmt = $this->db->prepare(
+            "SELECT d.id, d.title, d.status
+             FROM documents d
+             WHERE d.deleted_at IS NULL
+               AND d.status IN ('pending_review', 'approved', 'signing')
+               AND EXISTS (
+                   SELECT 1
+                   FROM document_signers ds
+                   INNER JOIN users u ON u.id = ds.user_id AND u.deleted_at IS NULL
+                   WHERE ds.document_id = d.id
+                     AND ds.deleted_at IS NULL
+                     AND ds.status IN ('pending', 'waiting')
+                     AND u.civitas_id = ?
+               )
+             ORDER BY d.created_at DESC
+             LIMIT ?"
+        );
+        $stmt->bindValue(1, $cleanId, \PDO::PARAM_STR);
+        $stmt->bindValue(2, $safeLimit, \PDO::PARAM_INT);
+        $stmt->execute();
+
+        return [
+            'count'     => $count,
+            'documents' => $stmt->fetchAll(),
+        ];
+    }
+
+    /**
      * Memperbarui data civitas dan menyinkronkan nama & email ke akun users tertaut (VULN-06)
      */
     public function update(string $id, array $data): bool
@@ -398,8 +476,28 @@ class CivitasModel
         }
 
         try {
+            // Kunci baris civitas lebih dulu agar pemeriksaan guard bersifat atomik
+            $stmtLock = $this->db->prepare(
+                "SELECT id FROM civitas WHERE id = ? AND deleted_at IS NULL FOR NO KEY UPDATE"
+            );
+            $stmtLock->execute([$cleanId]);
+            if (!$stmtLock->fetchColumn()) {
+                if ($ownTx) {
+                    $this->db->rollBack();
+                }
+                return false;
+            }
+
             if ($this->hasActiveAdminAccount($cleanId)) {
                 throw new \RuntimeException('Data civitas milik akun Administrator aktif tidak dapat dihapus.');
+            }
+
+            $activeSigningCount = $this->countActiveSigningAssignments($cleanId);
+            if ($activeSigningCount > 0) {
+                throw new \RuntimeException(
+                    'Data civitas tidak dapat dihapus karena masih terdaftar sebagai penandatangan aktif pada '
+                    . $activeSigningCount . ' dokumen yang sedang diproses. Selesaikan atau batalkan dokumen terkait terlebih dahulu.'
+                );
             }
 
             $stmt = $this->db->prepare(

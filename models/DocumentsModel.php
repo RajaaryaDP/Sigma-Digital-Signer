@@ -846,5 +846,73 @@ class DocumentsModel
 
         return true;
     }
+
+    /**
+     * Membatalkan dokumen yang sedang berada pada tahap penandatanganan ('approved' / 'signing')
+     * oleh Administrator dengan alasan resmi (jaring pengaman BUG-30 bila penandatangan berhalangan tetap).
+     *
+     * - Mengunci baris `documents` terlebih dahulu (FOR NO KEY UPDATE) agar urutan kunci identik
+     *   dengan `SignaturesModel::signDocument()` dan `declineDocument()` (anti-deadlock SE-01).
+     * - Tidak menimpa `reviewed_by` / `reviewed_at` agar riwayat persetujuan review Admin sebelumnya tetap utuh.
+     * - Tidak mengubah `document_signers.status` menjadi 'declined' agar jejak siapa yang sudah/belum menandatangani tetap faktual.
+     *
+     * @return array{previous_status: string, current_step: int}
+     */
+    public function cancelSigningDocument(string $documentId, string $cancelReason): array
+    {
+        $cleanId     = trim(str_replace("\0", '', mb_scrub($documentId, 'UTF-8')));
+        $cleanReason = mb_substr(trim(str_replace("\0", '', mb_scrub($cancelReason, 'UTF-8'))), 0, 2000);
+
+        if ($cleanId === '' || $cleanReason === '') {
+            throw new \RuntimeException('Parameter pembatalan dokumen tidak valid.');
+        }
+
+        $ownTx = !$this->db->inTransaction();
+        if ($ownTx) {
+            $this->db->beginTransaction();
+        }
+
+        try {
+            $stmtLock = $this->db->prepare(
+                "SELECT id, status, current_step
+                 FROM documents
+                 WHERE id = ? AND status IN ('approved', 'signing') AND deleted_at IS NULL
+                 FOR NO KEY UPDATE"
+            );
+            $stmtLock->execute([$cleanId]);
+            $docRow = $stmtLock->fetch();
+
+            if (!$docRow) {
+                throw new \RuntimeException('Dokumen tidak ditemukan atau sudah tidak berada pada tahap penandatanganan.');
+            }
+
+            $stmtCancel = $this->db->prepare(
+                "UPDATE documents
+                 SET status = 'rejected',
+                     rejection_reason = ?,
+                     updated_at = NOW()
+                 WHERE id = ? AND status IN ('approved', 'signing') AND deleted_at IS NULL"
+            );
+            $stmtCancel->execute([$cleanReason, $cleanId]);
+
+            if ($stmtCancel->rowCount() === 0) {
+                throw new \RuntimeException('Gagal membatalkan proses penandatanganan dokumen.');
+            }
+
+            if ($ownTx) {
+                $this->db->commit();
+            }
+
+            return [
+                'previous_status' => (string) $docRow['status'],
+                'current_step'    => (int) ($docRow['current_step'] ?? 1),
+            ];
+        } catch (\Throwable $e) {
+            if ($ownTx && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
 }
 

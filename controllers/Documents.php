@@ -242,6 +242,15 @@ class Documents
                     $errors['pdf_file'] = 'Berkas yang diunggah harus berformat PDF (.pdf).';
                 }
             }
+
+            // Validasi struktur & kompatibilitas PDF terhadap pipeline stamping FPDI (BUG-29)
+            if (empty($errors['pdf_file'])) {
+                require_once __DIR__ . '/../core/PdfStamper.php';
+                $pdfValidationErr = PdfStamper::validateSourcePdf($uploadedFile['tmp_name']);
+                if ($pdfValidationErr !== null) {
+                    $errors['pdf_file'] = $pdfValidationErr;
+                }
+            }
         }
 
         // Validasi penandatangan (sequential wajib ≥ 1 penandatangan; single mengabaikan input penandatangan)
@@ -470,16 +479,21 @@ class Documents
         $signatures = $this->signaturesModel->getByDocumentId($id);
         $auditLog   = $this->auditModel->getByDocumentId($id);
 
+        $hasFinalStampedPdf = ($doc['status'] === 'completed'
+            && !empty($doc['final_file_path'])
+            && StoragePath::resolve((string) $doc['final_file_path'], 'documents', ['pdf'], $this->storageDir) !== null);
+
         $this->sendNoCacheHeaders();
         $this->load->view('views/documents/detail.php', [
-            'title'      => 'Detail Dokumen — ' . $doc['title'],
-            'doc'        => $doc,
-            'signers'    => $signers,
-            'signatures' => $signatures,
-            'auditLog'   => $auditLog,
-            'isOwner'    => ($doc['uploader_id'] === $this->userId),
-            'isAdmin'    => $this->isAdmin,
-            'mySigner'   => $mySigner,
+            'title'              => 'Detail Dokumen — ' . $doc['title'],
+            'doc'                => $doc,
+            'signers'            => $signers,
+            'signatures'         => $signatures,
+            'auditLog'           => $auditLog,
+            'isOwner'            => ($doc['uploader_id'] === $this->userId),
+            'isAdmin'            => $this->isAdmin,
+            'mySigner'           => $mySigner,
+            'hasFinalStampedPdf' => $hasFinalStampedPdf,
         ]);
     }
 
@@ -832,6 +846,85 @@ class Documents
     }
 
     // ─────────────────────────────────────────────────────────────
+    // POST /documents/{id}/cancel — Batalkan Proses Penandatanganan (Admin Only, BUG-30)
+    // ─────────────────────────────────────────────────────────────
+    public function cancel($id)
+    {
+        // Guard: Hanya Administrator
+        if (!$this->isAdmin) {
+            http_response_code(403);
+            echo '<h1>403 — Akses Ditolak</h1><p>Hanya Administrator yang memiliki wewenang untuk membatalkan proses penandatanganan dokumen.</p>';
+            return;
+        }
+
+        $doc = $this->model->getById($id);
+        if (!$doc) {
+            http_response_code(404);
+            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
+            return;
+        }
+
+        if (!in_array($doc['status'], ['approved', 'signing'], true)) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Hanya dokumen yang sedang berada pada tahap penandatanganan yang dapat dibatalkan melalui tindakan ini.'
+            ];
+            header('Location: ' . BASE_URL . '/documents/' . rawurlencode((string) $id));
+            exit;
+        }
+
+        $cancelReason = isset($_POST['cancel_reason']) && is_string($_POST['cancel_reason'])
+            ? trim($_POST['cancel_reason'])
+            : '';
+
+        if ($cancelReason === '' || mb_strlen($cancelReason) < 10) {
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Alasan pembatalan proses penandatanganan wajib diisi minimal 10 karakter.'
+            ];
+            header('Location: ' . BASE_URL . '/documents/' . rawurlencode((string) $id));
+            exit;
+        }
+
+        if (mb_strlen($cancelReason) > 2000) {
+            $cancelReason = mb_substr($cancelReason, 0, 2000);
+        }
+
+        try {
+            $cancelMeta = $this->model->cancelSigningDocument($id, $cancelReason);
+
+            $this->auditModel->log($this->userId, 'document.cancel', [
+                'document_id' => $id,
+                'title'       => $doc['title'],
+                'admin_id'    => $this->userId,
+                'reason'      => $cancelReason,
+                'status_from' => $cancelMeta['previous_status'],
+                'status_to'   => 'rejected',
+                'at_step'     => $cancelMeta['current_step'],
+            ], $id);
+
+            $_SESSION['flash'] = [
+                'type'    => 'success',
+                'message' => 'Proses penandatanganan dokumen "' . $doc['title'] . '" telah dibatalkan oleh Administrator. Seluruh antrean terkait dihentikan dan alasan pembatalan dicatat pada jejak audit.'
+            ];
+        } catch (\RuntimeException $e) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => $e->getMessage()
+            ];
+        } catch (\Throwable $e) {
+            error_log('[Documents::cancel] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal membatalkan proses penandatanganan dokumen. Silakan coba kembali.'
+            ];
+        }
+
+        header('Location: ' . BASE_URL . '/documents/' . rawurlencode((string) $id));
+        exit;
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // GET+POST /documents/{id}/sign — Penandatanganan Berjenjang & Visual (Task 7)
     // ─────────────────────────────────────────────────────────────
     public function sign($id)
@@ -1079,18 +1172,33 @@ class Documents
                     'final_step'  => (int) $signer['step_order'],
                 ], $doc['id']);
 
-                // Task 9: Generate berkas PDF final berstempel seketika saat dokumen rampung
+                // Task 9: Generate berkas PDF final berstempel seketika saat dokumen rampung (tunggal, tanpa duplikasi di model)
                 require_once __DIR__ . '/../core/PdfStamper.php';
+                $stampSuccess = false;
+                $stampError   = '';
                 try {
-                    PdfStamper::stampDocument($doc['id'], $this->userId);
+                    $stampRes     = PdfStamper::stampDocument($doc['id'], $this->userId);
+                    $stampSuccess = !empty($stampRes['success']);
+                    if (!$stampSuccess) {
+                        $stampError = (string) ($stampRes['message'] ?? '');
+                        error_log("Otomatisasi stamping dokumen {$doc['id']} gagal: " . $stampError);
+                    }
                 } catch (\Throwable $se) {
                     error_log("Otomatisasi stamping dokumen {$doc['id']} gagal: " . $se->getMessage());
                 }
 
-                $_SESSION['flash'] = [
-                    'type'    => 'success',
-                    'message' => 'Tanda tangan berhasil. Dokumen selesai.'
-                ];
+                if ($stampSuccess) {
+                    $_SESSION['flash'] = [
+                        'type'    => 'success',
+                        'message' => 'Tanda tangan berhasil. Dokumen selesai dan PDF final berstempel siap diunduh.'
+                    ];
+                } else {
+                    $_SESSION['flash'] = [
+                        'type'    => 'warning',
+                        'message' => 'Tanda tangan Anda telah tercatat sah, namun penerbitan berkas PDF final berstempel mengalami kendala. '
+                            . ($stampError !== '' ? $stampError : 'Silakan coba unduh ulang atau hubungi administrator.')
+                    ];
+                }
             } else {
                 $updatedDoc = $this->model->getById($doc['id']);
                 $nextStep   = isset($updatedDoc['current_step'])
@@ -1479,21 +1587,34 @@ class Documents
             $finalRealPath = !empty($doc['final_file_path'])
                 ? StoragePath::resolve((string) $doc['final_file_path'], 'documents', ['pdf'], $this->storageDir)
                 : null;
+            $stampFailMessage = null;
             if ($finalRealPath === null) {
                 require_once __DIR__ . '/../core/PdfStamper.php';
                 $stampRes = PdfStamper::stampDocument($id, $this->userId);
-                if ($stampRes['success']) {
+                if (!empty($stampRes['success'])) {
                     $doc = $this->model->getById($id);
                     $finalRealPath = !empty($doc['final_file_path'])
                         ? StoragePath::resolve((string) $doc['final_file_path'], 'documents', ['pdf'], $this->storageDir)
                         : null;
+                } else {
+                    $stampFailMessage = (string) ($stampRes['message'] ?? '');
                 }
             }
-            if ($finalRealPath !== null) {
-                $targetFileRel = $doc['final_file_path'];
-                $downloadName  = 'FINAL_' . basename($doc['file_name_original']);
-                $servedFinal   = true;
+            if ($finalRealPath === null) {
+                error_log("[Documents::download] Gagal menerbitkan PDF final berstempel untuk dokumen {$id}: " . ($stampFailMessage ?: 'Berkas final tidak tersedia.'));
+                $_SESSION['flash'] = [
+                    'type'    => 'danger',
+                    'message' => 'Berkas PDF final berstempel tidak dapat diterbitkan. '
+                        . ($stampFailMessage !== null && $stampFailMessage !== ''
+                            ? $stampFailMessage
+                            : 'Silakan hubungi administrator atau unggah ulang dokumen dalam format PDF standar tanpa kata sandi.')
+                ];
+                header('Location: ' . BASE_URL . '/documents/' . rawurlencode((string) $id));
+                exit;
             }
+            $targetFileRel = $doc['final_file_path'];
+            $downloadName  = 'FINAL_' . basename($doc['file_name_original']);
+            $servedFinal   = true;
         }
 
         $realFile = StoragePath::resolve((string) ($targetFileRel ?? ''), 'documents', ['pdf'], $this->storageDir);

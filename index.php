@@ -294,7 +294,7 @@ if (!isset($segments[1]) || $segments[1] === '') {
 $method = $_SERVER['REQUEST_METHOD'];
 
 // Actions requiring POST method
-$postOnlyActions = ['store', 'update', 'delete', 'approve', 'reject', 'decline', 'withdraw'];
+$postOnlyActions = ['store', 'update', 'delete', 'approve', 'reject', 'decline', 'withdraw', 'cancel'];
 $expectsPost     = in_array($action, $postOnlyActions, true);
 
 // Daftar putih (allowlist) eksplisit modul resmi SIGMA (VULN-09)
