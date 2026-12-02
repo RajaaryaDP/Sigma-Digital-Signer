@@ -37,19 +37,18 @@ class Departments
      */
     public function index()
     {
-        $search      = isset($_GET['q']) ? trim((string) $_GET['q']) : '';
-        $departments = $this->model->getDepartmentsWithStudyPrograms($search);
-
-        $totalProdi = 0;
-        foreach ($departments as $dept) {
-            $totalProdi += count($dept['study_programs']);
-        }
+        $search       = isset($_GET['q']) ? trim((string) $_GET['q']) : '';
+        $departments  = $this->model->getDepartmentsWithStudyPrograms($search);
+        // Hitung total master Jurusan & Prodi independen dari filter ?q= (BUG-34)
+        $masterCounts = $this->model->getMasterCounts();
 
         $this->load->view('views/departments/index.php', [
-            'title'       => 'Master Jurusan & Prodi — SIGMA',
-            'departments' => $departments,
-            'search'      => $search,
-            'totalProdi'  => $totalProdi,
+            'title'            => 'Master Jurusan & Prodi — SIGMA',
+            'departments'      => $departments,
+            'search'           => $search,
+            'totalDepartments' => $masterCounts['departments'],
+            'totalProdi'       => $masterCounts['study_programs'],
+            'hasAnyDepartment' => ($masterCounts['departments'] > 0),
         ]);
     }
 

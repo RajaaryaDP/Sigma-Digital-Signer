@@ -34,9 +34,12 @@ $renderDocStatusBadge = static function (string $status, int $currentStep = 1): 
     }
 };
 
-$renderSignerBadge = static function (string $myStatus, bool $isMyTurn): string {
+$renderSignerBadge = static function (string $myStatus, bool $isMyTurn, string $docStatus = ''): string {
     if ($isMyTurn) {
         return '<span class="badge-sigma badge-sigma-warning"><i class="bi bi-pen-fill"></i> Giliran Anda</span>';
+    }
+    if ($docStatus === 'rejected' && $myStatus !== 'signed' && $myStatus !== 'declined') {
+        return '<span class="badge-sigma badge-sigma-neutral"><i class="bi bi-dash-circle"></i> Dibatalkan</span>';
     }
     switch ($myStatus) {
         case 'pending':
@@ -107,7 +110,7 @@ $renderSignerBadge = static function (string $myStatus, bool $isMyTurn): string 
         <div class="col-6 col-xl-3">
             <div class="stat-card-sigma">
                 <div>
-                    <div class="stat-val"><?= (int)($docCounts['signing'] ?? 0) ?></div>
+                    <div class="stat-val"><?= (int)($docCounts['signing'] ?? 0) + (int)($docCounts['approved'] ?? 0) ?></div>
                     <div class="stat-label">Proses Tanda Tangan</div>
                 </div>
                 <div class="stat-icon" style="background: var(--sigma-tint-pill); color: var(--sigma-purple-700);">
@@ -143,7 +146,7 @@ $renderSignerBadge = static function (string $myStatus, bool $isMyTurn): string 
     <?php
     $pendingSignCountVal = (int)($pendingSignCount ?? 0);
     $waitingCountVal = count($waitingSignDocs ?? []);
-    $ongoingMyDocsCount = (int)($docCounts['draft'] ?? 0) + (int)($docCounts['pending_review'] ?? 0) + (int)($docCounts['signing'] ?? 0);
+    $ongoingMyDocsCount = (int)($docCounts['draft'] ?? 0) + (int)($docCounts['pending_review'] ?? 0) + (int)($docCounts['approved'] ?? 0) + (int)($docCounts['signing'] ?? 0);
     ?>
     <?php if (!$focusQueue): ?>
         <!-- Stat Cards User / Civitas -->
@@ -250,6 +253,7 @@ $renderAssignedQueueBlock = function () use ($user, $assignedDocs, $renderDocSta
                     <button type="button" class="filter-chip-sigma" data-queue-filter="turn">Giliran Saya</button>
                     <button type="button" class="filter-chip-sigma" data-queue-filter="waiting">Menunggu</button>
                     <button type="button" class="filter-chip-sigma" data-queue-filter="signed">Selesai TTD</button>
+                    <button type="button" class="filter-chip-sigma" data-queue-filter="rejected">Ditolak</button>
                 </div>
             </div>
         </div>
@@ -286,13 +290,14 @@ $renderAssignedQueueBlock = function () use ($user, $assignedDocs, $renderDocSta
                             $curStep = (int)($aDoc['current_step'] ?? 0);
                             $isMyTurn = ($docStat === 'signing' && $mySigStat === 'pending' && $stepOrd === $curStep);
 
+                            // Prioritaskan status dokumen ditolak/batal agar tidak keliru masuk chip 'Selesai TTD' (BUG-32)
                             $rowCat = 'waiting';
-                            if ($isMyTurn) {
+                            if ($docStat === 'rejected' || $mySigStat === 'declined') {
+                                $rowCat = 'rejected';
+                            } elseif ($isMyTurn) {
                                 $rowCat = 'turn';
                             } elseif ($mySigStat === 'signed') {
                                 $rowCat = 'signed';
-                            } elseif ($docStat === 'rejected' || $mySigStat === 'declined') {
-                                $rowCat = 'rejected';
                             }
                             ?>
                             <tr data-queue-cat="<?= htmlspecialchars($rowCat, ENT_QUOTES, 'UTF-8') ?>">
@@ -324,7 +329,7 @@ $renderAssignedQueueBlock = function () use ($user, $assignedDocs, $renderDocSta
                                     </div>
                                 </td>
                                 <td>
-                                    <?= $renderSignerBadge($mySigStat, $isMyTurn) ?>
+                                    <?= $renderSignerBadge($mySigStat, $isMyTurn, $docStat) ?>
                                     <?php if (!empty($aDoc['my_signed_at'])): ?>
                                         <div class="small mt-1" style="color: var(--text-muted); font-size: 0.72rem;">
                                             <?= htmlspecialchars(date('d M Y H:i', strtotime((string)$aDoc['my_signed_at'])), ENT_QUOTES, 'UTF-8') ?>
@@ -353,6 +358,11 @@ $renderAssignedQueueBlock = function () use ($user, $assignedDocs, $renderDocSta
                                 </td>
                             </tr>
                         <?php endforeach; ?>
+                        <tr id="assignedQueueEmptyRow" class="d-none">
+                            <td colspan="6" class="text-center py-4 small" style="color: var(--text-muted);">
+                                <i class="bi bi-funnel me-1"></i> Tidak ada dokumen pada kategori filter ini.
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -367,7 +377,7 @@ $renderMainDocumentsBlock = function () use ($isAdmin, $documents, $docCounts, $
     $tabs = [
         ['key' => null, 'label' => 'Semua', 'count' => (int)($docCounts['total'] ?? 0), 'url' => BASE_URL . '/documents'],
         ['key' => 'pending_review', 'label' => 'Menunggu Review', 'count' => (int)($docCounts['pending_review'] ?? 0), 'url' => BASE_URL . '/documents?status=pending_review'],
-        ['key' => 'signing', 'label' => 'Sedang TTD', 'count' => (int)($docCounts['signing'] ?? 0), 'url' => BASE_URL . '/documents?status=signing'],
+        ['key' => 'signing', 'label' => 'Sedang TTD', 'count' => (int)($docCounts['signing'] ?? 0) + (int)($docCounts['approved'] ?? 0), 'url' => BASE_URL . '/documents?status=signing'],
         ['key' => 'completed', 'label' => 'Selesai', 'count' => (int)($docCounts['completed'] ?? 0), 'url' => BASE_URL . '/documents?status=completed'],
         ['key' => 'draft', 'label' => 'Draft', 'count' => (int)($docCounts['draft'] ?? 0), 'url' => BASE_URL . '/documents?status=draft'],
         ['key' => 'rejected', 'label' => 'Ditolak', 'count' => (int)($docCounts['rejected'] ?? 0), 'url' => BASE_URL . '/documents?status=rejected'],
@@ -530,6 +540,11 @@ $renderMainDocumentsBlock = function () use ($isAdmin, $documents, $docCounts, $
                                 </td>
                             </tr>
                         <?php endforeach; ?>
+                        <tr id="mainDocumentsEmptyRow" class="d-none">
+                            <td colspan="<?= $isAdmin ? 6 : 5 ?>" class="text-center py-4 small" style="color: var(--text-muted);">
+                                <i class="bi bi-search me-1"></i> Tidak ada dokumen yang cocok dengan pencarian Anda.
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -555,19 +570,27 @@ $renderMainDocumentsBlock = function () use ($isAdmin, $documents, $docCounts, $
 document.addEventListener('DOMContentLoaded', function () {
     const searchInput = document.getElementById('docTableSearchInput');
     const docTable = document.getElementById('mainDocumentsTable');
+    const mainEmptyRow = document.getElementById('mainDocumentsEmptyRow');
     if (searchInput && docTable) {
         const rows = docTable.querySelectorAll('tbody tr[data-search]');
         searchInput.addEventListener('input', function () {
             const q = this.value.trim().toLowerCase();
+            let visibleCount = 0;
             rows.forEach(function (row) {
                 const hay = row.getAttribute('data-search') || '';
-                row.style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
+                const matched = (!q || hay.indexOf(q) !== -1);
+                row.style.display = matched ? '' : 'none';
+                if (matched) visibleCount++;
             });
+            if (mainEmptyRow) {
+                mainEmptyRow.classList.toggle('d-none', visibleCount > 0);
+            }
         });
     }
 
     const queueChips = document.getElementById('queueFilterChips');
     const queueTable = document.getElementById('assignedQueueTable');
+    const queueEmptyRow = document.getElementById('assignedQueueEmptyRow');
     if (queueChips && queueTable) {
         const buttons = queueChips.querySelectorAll('button[data-queue-filter]');
         const qRows = queueTable.querySelectorAll('tbody tr[data-queue-cat]');
@@ -576,10 +599,16 @@ document.addEventListener('DOMContentLoaded', function () {
                 const target = this.getAttribute('data-queue-filter') || 'all';
                 buttons.forEach(function (b) { b.classList.remove('active'); });
                 this.classList.add('active');
+                let visibleCount = 0;
                 qRows.forEach(function (r) {
                     const cat = r.getAttribute('data-queue-cat');
-                    r.style.display = (target === 'all' || cat === target) ? '' : 'none';
+                    const matched = (target === 'all' || cat === target);
+                    r.style.display = matched ? '' : 'none';
+                    if (matched) visibleCount++;
                 });
+                if (queueEmptyRow) {
+                    queueEmptyRow.classList.toggle('d-none', visibleCount > 0);
+                }
             });
         });
     }

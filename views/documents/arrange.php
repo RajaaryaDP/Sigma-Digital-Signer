@@ -310,8 +310,8 @@ require_once __DIR__ . '/../layout/header.php';
                             <i class="bi bi-save"></i> Simpan Posisi Slot Saja
                         </button>
                         <button type="button" id="btnSubmitToAdmin" class="btn-sigma-navy w-100 py-2">
-                            <i class="bi <?= $isSingle ? 'bi-patch-check' : 'bi-send-check' ?>"></i>
-                            <?= $isSingle ? 'Simpan & Selesaikan Dokumen Mandiri' : 'Simpan & Ajukan ke Administrator' ?>
+                            <i class="bi <?= $isSingle ? 'bi-pen' : 'bi-send-check' ?>"></i>
+                            <?= $isSingle ? 'Simpan Slot & Lanjut Tanda Tangani' : 'Simpan & Ajukan ke Administrator' ?>
                         </button>
                         <button type="button" class="btn-sigma-outline w-100 py-2 mt-1 text-danger" data-bs-toggle="modal" data-bs-target="#modalCancelDraft">
                             <i class="bi bi-x-circle"></i> Batalkan Draft Dokumen
@@ -918,11 +918,11 @@ document.addEventListener('DOMContentLoaded', function () {
         updateActiveSlotPageAlert();
     });
 
-    // Handle Submit to Admin / Finalize Single
+    // Handle Submit to Admin / Lanjut Tanda Tangani Mandiri (BUG-33)
     btnSubmitToAdmin.addEventListener('click', function () {
         const isSingle = <?= json_encode($doc['signature_type'] === 'single') ?>;
-        const confirmMsg = isSingle 
-            ? 'Selesaikan dokumen? Dokumen langsung berstatus final.'
+        const confirmMsg = isSingle
+            ? 'Kunci posisi slot dan lanjut ke halaman pembubuhan tanda tangan? Posisi slot tidak dapat diubah lagi setelah ini.'
             : 'Ajukan ke Administrator? Posisi slot tidak bisa diubah lagi.';
         if (confirm(confirmMsg)) {
             actionTypeInput.value = 'submit';

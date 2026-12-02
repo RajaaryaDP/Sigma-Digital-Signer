@@ -37,7 +37,10 @@ class DocumentsModel
                 WHERE d.uploader_id = ? AND d.deleted_at IS NULL";
         $params = [$uploaderId];
 
-        if ($status !== null) {
+        if ($status === 'signing') {
+            // Selaras dengan stat card & tab "Sedang TTD" (BUG-14 / BUG-32): mencakup status 'approved' dan 'signing'
+            $sql .= " AND d.status IN ('signing', 'approved')";
+        } elseif ($status !== null) {
             $sql .= " AND d.status = ?";
             $params[] = $status;
         }
@@ -78,7 +81,10 @@ class DocumentsModel
                 WHERE d.deleted_at IS NULL";
         $params = [];
 
-        if ($status !== null) {
+        if ($status === 'signing') {
+            // Selaras dengan stat card & tab "Sedang TTD" (BUG-14 / BUG-32): mencakup status 'approved' dan 'signing'
+            $sql .= " AND d.status IN ('signing', 'approved')";
+        } elseif ($status !== null) {
             $sql .= " AND d.status = ?";
             $params[] = $status;
         }

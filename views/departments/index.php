@@ -15,7 +15,8 @@
             <i class="bi bi-person-vcard"></i>
             <span>Master Data Civitas</span>
         </a>
-        <?php if (!empty($departments)): ?>
+        <?php $showAddProdiBtn = isset($hasAnyDepartment) ? (bool) $hasAnyDepartment : !empty($departments); ?>
+        <?php if ($showAddProdiBtn): ?>
             <a href="<?= BASE_URL ?>/prodi/create" class="btn-sigma-purple text-decoration-none">
                 <i class="bi bi-mortarboard"></i>
                 <span>+ Tambah Prodi</span>
@@ -34,7 +35,7 @@
         <div class="stat-card-sigma">
             <div>
                 <div class="stat-label mb-1">Total Jurusan</div>
-                <div class="stat-val"><?= count($departments) ?></div>
+                <div class="stat-val"><?= (int) ($totalDepartments ?? count($departments)) ?></div>
             </div>
             <div class="stat-icon" style="background: var(--sigma-tint-100); color: var(--sigma-purple-700);">
                 <i class="bi bi-building"></i>

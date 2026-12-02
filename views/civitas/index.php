@@ -220,9 +220,11 @@ require_once __DIR__ . '/../layout/header.php';
                                        class="btn-sigma-outline btn-sigma-sm text-decoration-none" title="Ubah Data">
                                         <i class="bi bi-pencil-square"></i>
                                     </a>
-                                    <button type="button" class="btn-sigma-outline btn-sigma-sm text-danger"
+                                    <button type="button" class="btn-sigma-outline btn-sigma-sm text-danger btn-delete-civitas"
                                             style="border-color: #fecaca;"
-                                            onclick="confirmDelete('<?= htmlspecialchars($c['id']) ?>', '<?= htmlspecialchars(addslashes($c['name'])) ?>', '<?= htmlspecialchars($c['identifier']) ?>')"
+                                            data-id="<?= htmlspecialchars((string) $c['id'], ENT_QUOTES, 'UTF-8') ?>"
+                                            data-name="<?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?>"
+                                            data-identifier="<?= htmlspecialchars((string) $c['identifier'], ENT_QUOTES, 'UTF-8') ?>"
                                             title="Hapus Data">
                                         <i class="bi bi-trash3"></i>
                                     </button>
@@ -276,14 +278,29 @@ require_once __DIR__ . '/../layout/header.php';
 </div>
 
 <script>
-function confirmDelete(id, name, identifier) {
-    document.getElementById('modalDeleteName').textContent = name;
-    document.getElementById('modalDeleteIdentifier').textContent = identifier;
-    document.getElementById('deleteForm').action = '<?= BASE_URL ?>/civitas/' + id + '/delete';
+document.addEventListener('DOMContentLoaded', function () {
+    const deleteModalEl   = document.getElementById('deleteConfirmModal');
+    const nameEl          = document.getElementById('modalDeleteName');
+    const identifierEl    = document.getElementById('modalDeleteIdentifier');
+    const deleteForm      = document.getElementById('deleteForm');
+    const civitasBaseUrl  = <?= json_encode(BASE_URL . '/civitas/', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
-    const deleteModal = new bootstrap.Modal(document.getElementById('deleteConfirmModal'));
-    deleteModal.show();
-}
+    if (!deleteModalEl || !deleteForm) return;
+
+    document.querySelectorAll('.btn-delete-civitas').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const id         = this.getAttribute('data-id') || '';
+            const name       = this.getAttribute('data-name') || '-';
+            const identifier = this.getAttribute('data-identifier') || '-';
+
+            if (nameEl) nameEl.textContent = name;
+            if (identifierEl) identifierEl.textContent = identifier;
+            deleteForm.action = civitasBaseUrl + encodeURIComponent(id) + '/delete';
+
+            bootstrap.Modal.getOrCreateInstance(deleteModalEl).show();
+        });
+    });
+});
 </script>
 
 <?php require_once __DIR__ . '/../layout/footer.php'; ?>

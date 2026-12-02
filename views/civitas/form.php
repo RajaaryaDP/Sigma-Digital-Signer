@@ -138,7 +138,7 @@ require_once __DIR__ . '/../layout/header.php';
                             </div>
 
                             <div class="col-12">
-                                <div class="border rounded-3 p-3" id="prodiAssignmentCard" style="background: var(--sigma-tint-50); border-color: var(--border-subtle) !important;">
+                                <div class="border rounded-3 p-3 <?= isset($errors['study_program_ids']) ? 'border-danger' : '' ?>" id="prodiAssignmentCard" style="background: var(--sigma-tint-50); <?= isset($errors['study_program_ids']) ? '' : 'border-color: var(--border-subtle) !important;' ?>">
                                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                                         <div>
                                             <label class="sigma-form-label mb-0">
@@ -152,6 +152,9 @@ require_once __DIR__ . '/../layout/header.php';
                                             <?= count($selectedProdiIds) ?> Prodi dipilih
                                         </span>
                                     </div>
+                                    <?php if (isset($errors['study_program_ids'])): ?>
+                                        <div class="invalid-feedback small d-block mb-2"><?= htmlspecialchars($errors['study_program_ids'], ENT_QUOTES, 'UTF-8') ?></div>
+                                    <?php endif; ?>
 
                                     <?php if (empty($deptList)): ?>
                                         <div class="small py-2" style="color: var(--text-muted);">
@@ -318,40 +321,87 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
-    function updateProdiHintByType() {
+    function enforceProdiRules(changedCheckbox) {
+        const currentType = typeSelect ? typeSelect.value : '';
+        const activeDept  = deptSelect ? deptSelect.value : '';
+
+        // 1. Jika Master Jurusan dipilih, hapus centang prodi yang berasal dari jurusan lain (BUG-34)
+        if (activeDept) {
+            checkboxes.forEach(cb => {
+                if (cb.checked && cb.getAttribute('data-dept-id') !== activeDept) {
+                    cb.checked = false;
+                }
+            });
+        }
+
+        // 2. Jika kategori Mahasiswa, batasi pilihan maksimal 1 Program Studi (BUG-34)
+        if (currentType === 'mahasiswa') {
+            let keptOne = false;
+            if (changedCheckbox && changedCheckbox.checked) {
+                checkboxes.forEach(cb => {
+                    if (cb !== changedCheckbox && cb.checked) {
+                        cb.checked = false;
+                    }
+                });
+            } else {
+                checkboxes.forEach(cb => {
+                    if (cb.checked) {
+                        if (!keptOne) {
+                            keptOne = true;
+                        } else {
+                            cb.checked = false;
+                        }
+                    }
+                });
+            }
+        }
+
+        updateProdiStats();
+    }
+
+    function updateProdiHintByType(shouldEnforce) {
         if (!typeSelect || !prodiHelp) return;
         if (typeSelect.value === 'dosen') {
-            prodiHelp.innerHTML = 'Dosen boleh memilih lebih dari 1 prodi.';
+            prodiHelp.textContent = 'Dosen boleh memilih lebih dari 1 prodi dalam jurusannya.';
         } else if (typeSelect.value === 'mahasiswa') {
-            prodiHelp.innerHTML = 'Pilih prodi mahasiswa.';
+            prodiHelp.textContent = 'Mahasiswa hanya dapat memilih maksimal 1 program studi sesuai jurusannya.';
         } else {
-            prodiHelp.innerHTML = 'Opsional untuk tendik.';
+            prodiHelp.textContent = 'Opsional untuk tendik (sesuai jurusan jika dipilih).';
+        }
+        if (shouldEnforce) {
+            enforceProdiRules(null);
+        } else {
+            updateProdiStats();
         }
     }
 
     if (deptSelect) {
-        deptSelect.addEventListener('change', syncDepartmentText);
+        deptSelect.addEventListener('change', function () {
+            syncDepartmentText();
+            enforceProdiRules(null);
+        });
     }
     if (typeSelect) {
-        typeSelect.addEventListener('change', updateProdiHintByType);
+        typeSelect.addEventListener('change', function () {
+            updateProdiHintByType(true);
+        });
     }
     checkboxes.forEach(cb => {
         cb.addEventListener('change', function () {
-            updateProdiStats();
-            // Jika master jurusan belum dipilih & user mencentang prodi, bantu pilih jurusan induknya otomatis
-            if (cb.checked && deptSelect && !deptSelect.value) {
+            if (cb.checked) {
                 const prodiDeptId = cb.getAttribute('data-dept-id');
-                if (prodiDeptId) {
+                // Jika jurusan belum dipilih atau berbeda dari prodi yang baru dicentang, selaraskan otomatis
+                if (deptSelect && prodiDeptId && deptSelect.value !== prodiDeptId) {
                     deptSelect.value = prodiDeptId;
                     syncDepartmentText();
                 }
             }
+            enforceProdiRules(cb);
         });
     });
 
     highlightDeptGroups();
-    updateProdiStats();
-    updateProdiHintByType();
+    updateProdiHintByType(false);
 });
 </script>
 

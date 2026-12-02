@@ -126,7 +126,8 @@ class Documents
             }
 
             $myDocuments      = $this->model->getByUploaderId($this->userId, $statusFilter);
-            $assignedDocs     = $this->model->getAssignedSignForUser($this->userId, $statusFilter);
+            // Kartu Antrean Tanda Tangan bersifat independen dari tab filter ?status= pengajuan pribadi (BUG-32)
+            $assignedDocs     = $this->model->getAssignedSignForUser($this->userId);
             $docCounts        = $this->model->countByStatusForUser($this->userId);
             $pendingSignCount = $this->model->countPendingSignForUser($this->userId);
             $pendingSignDocs  = $this->model->getPendingSignForUser($this->userId);
@@ -634,7 +635,7 @@ class Documents
             exit;
         }
 
-        // ── Aksi 2: Submit dokumen (ke Admin jika sequential, atau selesai jika single) ──
+        // ── Aksi 2: Submit dokumen (ke Admin jika sequential, atau lanjut ke tahap penandatanganan jika single) ──
         if ($actionType === 'submit') {
             if ($doc['status'] !== 'draft') {
                 $_SESSION['flash'] = ['type' => 'warning', 'message' => 'Dokumen ini sudah pernah diajukan.'];

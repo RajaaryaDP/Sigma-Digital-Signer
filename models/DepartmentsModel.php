@@ -510,6 +510,57 @@ class DepartmentsModel
     }
 
     /**
+     * Hitung total master Jurusan dan Program Studi aktif di database (independen dari filter pencarian)
+     *
+     * @return array{departments: int, study_programs: int}
+     */
+    public function getMasterCounts(): array
+    {
+        $deptCount = (int) $this->db->query(
+            "SELECT COUNT(*) FROM departments WHERE deleted_at IS NULL"
+        )->fetchColumn();
+
+        $prodiCount = (int) $this->db->query(
+            "SELECT COUNT(*)
+             FROM study_programs sp
+             INNER JOIN departments d ON sp.department_id = d.id AND d.deleted_at IS NULL
+             WHERE sp.deleted_at IS NULL"
+        )->fetchColumn();
+
+        return [
+            'departments'    => $deptCount,
+            'study_programs' => $prodiCount,
+        ];
+    }
+
+    /**
+     * Ambil detail program studi aktif (termasuk department_id) berdasarkan daftar ID (tanpa N+1)
+     */
+    public function getStudyProgramsByIds(array $rawIds): array
+    {
+        $cleanIds = array_values(array_unique(array_filter(
+            array_map(fn($v) => trim((string) $v), $rawIds),
+            fn($v) => $this->isValidUuid($v)
+        )));
+
+        if (empty($cleanIds)) {
+            return [];
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($cleanIds), '?'));
+        $stmt = $this->db->prepare(
+            "SELECT sp.id, sp.department_id, sp.code, sp.degree, sp.name,
+                    d.name AS department_name
+             FROM study_programs sp
+             INNER JOIN departments d ON sp.department_id = d.id AND d.deleted_at IS NULL
+             WHERE sp.id IN ({$placeholders}) AND sp.deleted_at IS NULL"
+        );
+        $stmt->execute($cleanIds);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
      * Validasi daftar ID prodi agar hanya menyimpan ID yang valid & aktif di DB
      */
     public function filterValidActiveStudyProgramIds(array $rawIds): array

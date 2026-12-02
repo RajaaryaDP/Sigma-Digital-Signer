@@ -93,10 +93,9 @@ class Civitas
         if ($rawDepartmentId !== '') {
             $selectedDept = $this->departmentsModel->getDepartmentById($rawDepartmentId);
             if ($selectedDept) {
-                $departmentId = $selectedDept['id'];
-                if ($departmentText === '') {
-                    $departmentText = $selectedDept['name'];
-                }
+                $departmentId   = $selectedDept['id'];
+                // Selaraskan nama jurusan dengan Master Jurusan terpilih agar tidak menyimpan teks lama (BUG-34)
+                $departmentText = $selectedDept['name'];
             }
         } elseif (!empty($validProdiIds) && $departmentText === '') {
             $firstProdi = $this->departmentsModel->getStudyProgramById($validProdiIds[0]);
@@ -221,10 +220,9 @@ class Civitas
         if ($rawDepartmentId !== '') {
             $selectedDept = $this->departmentsModel->getDepartmentById($rawDepartmentId);
             if ($selectedDept) {
-                $departmentId = $selectedDept['id'];
-                if ($departmentText === '') {
-                    $departmentText = $selectedDept['name'];
-                }
+                $departmentId   = $selectedDept['id'];
+                // Selaraskan nama jurusan dengan Master Jurusan terpilih agar tidak menyimpan teks lama (BUG-34)
+                $departmentText = $selectedDept['name'];
             }
         } elseif (!empty($validProdiIds) && $departmentText === '') {
             $firstProdi = $this->departmentsModel->getStudyProgramById($validProdiIds[0]);
@@ -912,6 +910,22 @@ class Civitas
         // 7. Validasi Nomor Telepon — VARCHAR(32)
         if (!empty($data['phone']) && mb_strlen($data['phone']) > 32) {
             $errors['phone'] = 'Panjang nomor telepon maksimal 32 karakter.';
+        }
+
+        // 8. Validasi Relasi Jurusan–Prodi & Batas Jumlah Prodi per Kategori Civitas (BUG-34)
+        $selectedProdiIds = is_array($data['study_program_ids'] ?? null) ? $data['study_program_ids'] : [];
+        if (!empty($selectedProdiIds)) {
+            if (($data['type'] ?? '') === 'mahasiswa' && count($selectedProdiIds) > 1) {
+                $errors['study_program_ids'] = 'Mahasiswa hanya dapat terdaftar pada maksimal 1 Program Studi.';
+            } elseif (!empty($data['department_id'])) {
+                $selectedProdiRows = $this->departmentsModel->getStudyProgramsByIds($selectedProdiIds);
+                foreach ($selectedProdiRows as $spRow) {
+                    if ((string) ($spRow['department_id'] ?? '') !== (string) $data['department_id']) {
+                        $errors['study_program_ids'] = 'Program Studi yang dipilih harus berada di bawah Master Jurusan yang dipilih.';
+                        break;
+                    }
+                }
+            }
         }
 
         return $errors;
