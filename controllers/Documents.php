@@ -125,13 +125,15 @@ class Documents
                 $statusFilter = null;
             }
 
-            $myDocuments      = $this->model->getByUploaderId($this->userId, $statusFilter);
-            // Kartu Antrean Tanda Tangan bersifat independen dari tab filter ?status= pengajuan pribadi (BUG-32)
-            $assignedDocs     = $this->model->getAssignedSignForUser($this->userId);
-            $docCounts        = $this->model->countByStatusForUser($this->userId);
-            $pendingSignCount = $this->model->countPendingSignForUser($this->userId);
-            $pendingSignDocs  = $this->model->getPendingSignForUser($this->userId);
-            $waitingSignDocs  = $this->model->getWaitingSignForUser($this->userId);
+            $focusQueue = (($_GET['view'] ?? '') === 'queue');
+
+            $myDocuments      = $focusQueue ? [] : $this->model->getByUploaderId($this->userId, $statusFilter);
+            // Kartu Antrean Tanda Tangan hanya dimuat pada halaman Tanda Tangan (?view=queue)
+            $assignedDocs     = $focusQueue ? $this->model->getAssignedSignForUser($this->userId) : [];
+            $docCounts        = $focusQueue ? [] : $this->model->countByStatusForUser($this->userId);
+            $pendingSignCount = $focusQueue ? 0 : $this->model->countPendingSignForUser($this->userId);
+            $pendingSignDocs  = $focusQueue ? [] : $this->model->getPendingSignForUser($this->userId);
+            $waitingSignDocs  = $focusQueue ? [] : $this->model->getWaitingSignForUser($this->userId);
 
             $this->load->view('views/documents/index.php', [
                 'title'            => 'Dokumen Digital Saya',

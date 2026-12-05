@@ -556,14 +556,10 @@ $renderMainDocumentsBlock = function () use ($isAdmin, $documents, $docCounts, $
 
 <?php if ($isAdmin): ?>
     <?php $renderMainDocumentsBlock(); ?>
+<?php elseif ($focusQueue): ?>
+    <?php $renderAssignedQueueBlock(); ?>
 <?php else: ?>
-    <?php if ($focusQueue): ?>
-        <?php $renderAssignedQueueBlock(); ?>
-        <?php $renderMainDocumentsBlock(); ?>
-    <?php else: ?>
-        <?php $renderMainDocumentsBlock(); ?>
-        <?php $renderAssignedQueueBlock(); ?>
-    <?php endif; ?>
+    <?php $renderMainDocumentsBlock(); ?>
 <?php endif; ?>
 
 <script>
