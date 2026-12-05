@@ -7,12 +7,13 @@ require_once __DIR__ . '/../models/SignaturesModel.php';
 require_once __DIR__ . '/../models/AuditLogModel.php';
 require_once __DIR__ . '/SignatureImageValidator.php';
 require_once __DIR__ . '/StoragePath.php';
+require_once __DIR__ . '/VerificationQrCode.php';
 
 use setasign\Fpdi\Fpdi;
 use setasign\Fpdi\PdfParser\CrossReference\CrossReferenceException as FpdiCrossReferenceException;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
-use chillerlan\QRCode\Output\QROutputInterface;
+use chillerlan\QRCode\Output\QRGdImagePNG;
 use PdfDecompressor\Normalizer;
 use PdfDecompressor\CrossReference\CrossReferenceReader as DecompressorCrossReferenceReader;
 use PdfDecompressor\Exception\EncryptionNotSupportedException;
@@ -332,14 +333,14 @@ class PdfStamper
                 $signaturesByPage[$pageNum][] = $sig;
             }
 
-            // Opsi generator QR Code (Gunakan format raster PNG murni + quietzone agar kompatibel dengan FPDF dan bebas masalah is_writable Windows)
+            // Opsi generator QR Code untuk chillerlan/php-qrcode v5 (PNG opaque agar 100% kompatibel FPDF & mudah dipindai)
             $qrOptions = new QROptions([
-                'outputType'   => QROutputInterface::GDIMAGE_PNG,
-                'outputBase64' => false,
-                'scale'        => 4,
-                'addQuietzone' => true,
+                'outputInterface'  => QRGdImagePNG::class,
+                'outputBase64'     => false,
+                'scale'            => 4,
+                'addQuietzone'     => true,
+                'imageTransparent' => false,
             ]);
-            $qrGen = new QRCode($qrOptions);
 
             // Base URL halaman verifikasi publik (dengan proteksi Host header injection)
             $verifyBaseUrl = self::resolveVerifyBaseUrl();
@@ -533,7 +534,8 @@ class PdfStamper
                             $verifyUrl  = $verifyBaseUrl . $token;
 
                             try {
-                                $qrPngData = $qrGen->render($verifyUrl);
+                                // Buat instance QRCode baru per tanda tangan agar segmen data tidak menumpuk pada dokumen multi-penandatangan (php-qrcode v5)
+                                $qrPngData = (new QRCode($qrOptions))->render($verifyUrl);
                                 file_put_contents($qrTempFile, $qrPngData);
 
                                 if (file_exists($qrTempFile)) {
@@ -745,26 +747,7 @@ class PdfStamper
      */
     private static function resolveVerifyBaseUrl(): string
     {
-        // 1. Konfigurasi eksplisit (prioritas tertinggi, bebas Host header)
-        if (defined('SIGMA_VERIFY_BASE_URL') && is_string(SIGMA_VERIFY_BASE_URL) && SIGMA_VERIFY_BASE_URL !== '') {
-            return rtrim(SIGMA_VERIFY_BASE_URL, '/') . '/verify?token=';
-        }
-
-        // 2. Host request — wajib lolos pola ketat + allowlist domain tepercaya
-        $host         = $_SERVER['HTTP_HOST'] ?? '';
-        $allowedHosts = ['localhost', '127.0.0.1', 'sigma.local', 'tik.pnj.ac.id', 'www.tik.pnj.ac.id'];
-        $baseUrlPart  = defined('BASE_URL') ? BASE_URL : '';
-
-        if (preg_match('/^[a-z0-9.\-]+(:\d{1,5})?$/i', $host)) {
-            $hostPart = strtolower((string) preg_replace('/:\d+$/', '', $host));
-            if (in_array($hostPart, $allowedHosts, true)) {
-                $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https://' : 'http://';
-                return rtrim($protocol . $host . $baseUrlPart, '/') . '/verify?token=';
-            }
-        }
-
-        // 3. Fallback default pengembangan lokal
-        return 'http://localhost:5000' . $baseUrlPart . '/verify?token=';
+        return VerificationQrCode::baseUrl();
     }
 }
 
