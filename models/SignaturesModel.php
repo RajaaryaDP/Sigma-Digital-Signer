@@ -23,6 +23,17 @@ class SignaturesModel
         $this->db = $conn;
     }
 
+    /**
+     * Memvalidasi format UUID agar aman untuk kolom CHAR(36) (BUG-35).
+     */
+    private function isValidUuid(?string $id): bool
+    {
+        if (!is_string($id) || $id === '') {
+            return false;
+        }
+        return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', trim($id));
+    }
+
     // ─────────────────────────────────────────────────────────────
     // SIGNATURES — Query
     // ─────────────────────────────────────────────────────────────
@@ -32,6 +43,9 @@ class SignaturesModel
      */
     public function getByDocumentId(string $documentId): array
     {
+        if (!$this->isValidUuid($documentId)) {
+            return [];
+        }
         $stmt = $this->db->prepare(
             "SELECT s.*, u.name AS signer_name, u.email AS signer_email,
                     ds.step_order, ds.role_title
@@ -41,7 +55,7 @@ class SignaturesModel
              WHERE s.document_id = ? AND s.deleted_at IS NULL
              ORDER BY COALESCE(ds.step_order, 999) ASC, s.signed_at ASC"
         );
-        $stmt->execute([$documentId]);
+        $stmt->execute([trim($documentId)]);
         return $stmt->fetchAll();
     }
 
@@ -51,12 +65,15 @@ class SignaturesModel
      */
     public function getByDocAndSigner(string $documentId, string $signerId): ?array
     {
+        if (!$this->isValidUuid($documentId) || !$this->isValidUuid($signerId)) {
+            return null;
+        }
         $stmt = $this->db->prepare(
             "SELECT * FROM signatures
              WHERE document_id = ? AND signer_id = ? AND deleted_at IS NULL
              LIMIT 1"
         );
-        $stmt->execute([$documentId, $signerId]);
+        $stmt->execute([trim($documentId), trim($signerId)]);
         $row = $stmt->fetch();
         return $row ?: null;
     }
@@ -67,8 +84,8 @@ class SignaturesModel
      */
     public function getById(string $id): ?array
     {
-        $id = str_replace("\0", '', mb_scrub($id, 'UTF-8'));
-        if ($id === '') {
+        $id = trim(str_replace("\0", '', mb_scrub($id, 'UTF-8')));
+        if (!$this->isValidUuid($id)) {
             return null;
         }
         $stmt = $this->db->prepare(
@@ -165,7 +182,7 @@ class SignaturesModel
             $currentStep = $stmtDoc->fetchColumn();
 
             if ($currentStep === false) {
-                throw new \Exception('Dokumen tidak dalam status Proses Penandatanganan.');
+                throw new \DomainException('Dokumen tidak dalam status Proses Penandatanganan.');
             }
             $currentStepInt = (int) $currentStep;
 
@@ -212,7 +229,7 @@ class SignaturesModel
             $stmtSigner->execute([$data['document_signer_id'], $data['document_id'], $currentStepInt]);
 
             if ($stmtSigner->rowCount() !== 1) {
-                throw new \Exception('Tiket penandatangan tidak dalam status giliran aktif (pending) atau urutan jenjang tidak sesuai.');
+                throw new \DomainException('Tiket penandatangan tidak dalam status giliran aktif (pending) atau urutan jenjang tidak sesuai.');
             }
 
             // 3b. Cari penandatangan giliran berikutnya secara terurut (mencegah lompatan step melewati signer aktif)
@@ -237,7 +254,7 @@ class SignaturesModel
                 $stmtAdvance->execute([$nextStep, $data['document_id']]);
 
                 if ($stmtAdvance->rowCount() === 0) {
-                    throw new \Exception('Gagal memperbarui giliran jenjang dokumen.');
+                    throw new \DomainException('Gagal memperbarui giliran jenjang dokumen.');
                 }
 
                 $stmtActivate = $this->db->prepare(
@@ -248,7 +265,7 @@ class SignaturesModel
                 $stmtActivate->execute([$data['document_id'], $nextStep]);
 
                 if ($stmtActivate->rowCount() !== 1) {
-                    throw new \Exception('Gagal mengaktifkan penandatangan pada jenjang berikutnya.');
+                    throw new \DomainException('Gagal mengaktifkan penandatangan pada jenjang berikutnya.');
                 }
 
                 $this->db->commit();
@@ -262,7 +279,7 @@ class SignaturesModel
             );
             $stmtRemaining->execute([$data['document_id']]);
             if ((int) $stmtRemaining->fetchColumn() > 0) {
-                throw new \Exception('Dokumen belum dapat diselesaikan karena masih ada penandatangan yang belum menandatangani.');
+                throw new \DomainException('Dokumen belum dapat diselesaikan karena masih ada penandatangan yang belum menandatangani.');
             }
 
             // Tidak ada penandatangan tersisa → selesaikan dokumen
@@ -274,7 +291,7 @@ class SignaturesModel
             $stmtComplete->execute([$data['document_id']]);
 
             if ($stmtComplete->rowCount() === 0) {
-                throw new \Exception('Gagal menyelesaikan dokumen: status tidak valid.');
+                throw new \DomainException('Gagal menyelesaikan dokumen: status tidak valid.');
             }
 
             $this->db->commit();
@@ -299,6 +316,11 @@ class SignaturesModel
      */
     public function declineDocument(string $documentId, string $documentSignerId, string $reason): bool
     {
+        if (!$this->isValidUuid($documentId) || !$this->isValidUuid($documentSignerId)) {
+            throw new \DomainException('Parameter penolakan tanda tangan tidak valid.');
+        }
+        $documentId       = trim($documentId);
+        $documentSignerId = trim($documentSignerId);
         $this->db->beginTransaction();
         try {
             // Kunci baris dokumen lebih dulu (urutan kunci identik dengan signDocument: documents -> document_signers, anti deadlock SE-01)
@@ -311,7 +333,7 @@ class SignaturesModel
             $currentStep = $stmtLockDoc->fetchColumn();
 
             if ($currentStep === false) {
-                throw new \Exception('Dokumen tidak dalam status Proses Penandatanganan.');
+                throw new \DomainException('Dokumen tidak dalam status Proses Penandatanganan.');
             }
             $currentStepInt = (int) $currentStep;
 
@@ -323,7 +345,7 @@ class SignaturesModel
             $stmtSigner->execute([$reason, $documentSignerId, $documentId, $currentStepInt]);
 
             if ($stmtSigner->rowCount() !== 1) {
-                throw new \Exception('Tiket penandatangan tidak dalam status giliran aktif (pending) atau urutan jenjang tidak sesuai.');
+                throw new \DomainException('Tiket penandatangan tidak dalam status giliran aktif (pending) atau urutan jenjang tidak sesuai.');
             }
 
             $stmtDoc = $this->db->prepare(
@@ -334,7 +356,7 @@ class SignaturesModel
             $stmtDoc->execute([$reason, $documentId]);
 
             if ($stmtDoc->rowCount() === 0) {
-                throw new \Exception('Dokumen tidak dalam status Proses Penandatanganan.');
+                throw new \DomainException('Dokumen tidak dalam status Proses Penandatanganan.');
             }
 
             $this->db->commit();

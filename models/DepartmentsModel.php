@@ -396,19 +396,37 @@ class DepartmentsModel
             return false;
         }
 
-        $deptId = trim((string) ($data['department_id'] ?? ''));
-        $code   = trim((string) ($data['code'] ?? ''));
-        $codeVal = $code !== '' ? strtoupper($code) : null;
-        $degree = trim((string) ($data['degree'] ?? ''));
+        $cleanId   = trim($id);
+        $deptId    = trim((string) ($data['department_id'] ?? ''));
+        $code      = trim((string) ($data['code'] ?? ''));
+        $codeVal   = $code !== '' ? strtoupper($code) : null;
+        $degree    = trim((string) ($data['degree'] ?? ''));
         $degreeVal = $degree !== '' ? $degree : null;
-        $name   = trim((string) ($data['name'] ?? ''));
+        $name      = trim((string) ($data['name'] ?? ''));
+
+        $existing = $this->getStudyProgramById($cleanId);
+        if (!$existing) {
+            return false;
+        }
+
+        // Guard integritas: cegah pemindahan jurusan induk bila masih ada civitas aktif tertaut
+        if ($deptId !== (string) $existing['department_id']) {
+            $activeCivitas = $this->countActiveCivitasByStudyProgram($cleanId);
+            if ($activeCivitas > 0) {
+                throw new \DomainException(
+                    'Jurusan induk Program Studi "' . $existing['name']
+                    . '" tidak dapat diubah karena masih digunakan oleh '
+                    . $activeCivitas . ' civitas/dosen aktif. Lepas relasi prodi dari data civitas terlebih dahulu.'
+                );
+            }
+        }
 
         $stmt = $this->db->prepare(
             "UPDATE study_programs
              SET department_id = ?, code = ?, degree = ?, name = ?, updated_at = NOW()
              WHERE id = ? AND deleted_at IS NULL"
         );
-        return $stmt->execute([$deptId, $codeVal, $degreeVal, $name, trim($id)]);
+        return $stmt->execute([$deptId, $codeVal, $degreeVal, $name, $cleanId]);
     }
 
     /**

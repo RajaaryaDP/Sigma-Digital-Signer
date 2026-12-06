@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/HttpError.php';
 require_once __DIR__ . '/../core/StoragePath.php';
 require_once __DIR__ . '/../models/DocumentTemplatesModel.php';
 require_once __DIR__ . '/../models/AuditLogModel.php';
@@ -25,6 +26,9 @@ class DocumentTemplates
 
     /** Batas ukuran upload berkas .docx: 10 MB */
     private const MAX_FILE_SIZE = 10 * 1024 * 1024;
+    /** Batas keamanan arsip ZIP/OOXML .docx terhadap ZIP bomb (BUG-35) */
+    private const MAX_DOCX_UNCOMPRESSED_SIZE = 50 * 1024 * 1024; // 50 MB
+    private const MAX_DOCX_ZIP_ENTRIES       = 500;
     private const STORAGE_SUBDIR = 'document_templates';
 
     public function __construct()
@@ -563,6 +567,29 @@ class DocumentTemplates
         $opened = $zip->open($tmpPath, \ZipArchive::RDONLY);
         $isValidOOXML = false;
         if ($opened === true) {
+            $entryCount = (int) $zip->numFiles;
+            if ($entryCount <= 0 || $entryCount > self::MAX_DOCX_ZIP_ENTRIES) {
+                $zip->close();
+                $errors['docx_file'] = 'Struktur arsip dokumen Word (.docx) tidak valid atau melebihi batas jumlah entri maksimal (' . self::MAX_DOCX_ZIP_ENTRIES . ' entri).';
+                return null;
+            }
+
+            $totalUncompressed = 0;
+            for ($i = 0; $i < $entryCount; $i++) {
+                $stat = $zip->statIndex($i);
+                if (!is_array($stat) || !isset($stat['size']) || (int) $stat['size'] < 0) {
+                    $zip->close();
+                    $errors['docx_file'] = 'Struktur arsip dokumen Word (.docx) rusak dan tidak dapat divalidasi.';
+                    return null;
+                }
+                $totalUncompressed += (int) $stat['size'];
+                if ($totalUncompressed > self::MAX_DOCX_UNCOMPRESSED_SIZE) {
+                    $zip->close();
+                    $errors['docx_file'] = 'Ukuran isi terdekompresi berkas .docx melebihi batas aman maksimal 50 MB.';
+                    return null;
+                }
+            }
+
             $hasContentTypes = ($zip->locateName('[Content_Types].xml') !== false);
             $hasWordBody     = ($zip->locateName('word/document.xml') !== false);
             $isValidOOXML    = ($hasContentTypes && $hasWordBody);
@@ -634,13 +661,12 @@ class DocumentTemplates
 
     private function render404(string $message = 'Halaman tidak ditemukan.'): void
     {
-        http_response_code(404);
-        echo '<div style="font-family:sans-serif;padding:2rem;text-align:center;">';
-        echo '<h2>404 - Tidak Ditemukan</h2>';
-        echo '<p>' . htmlspecialchars($message) . '</p>';
-        echo '<a href="' . BASE_URL . '/document-templates" style="display:inline-block;padding:0.5rem 1rem;background:#064e3b;color:#fff;text-decoration:none;border-radius:6px;">Kembali ke Template Dokumen</a>';
-        echo '</div>';
-        exit;
+        sigma_render_404(
+            $message,
+            false,
+            BASE_URL . '/document-templates',
+            'Kembali ke Template Dokumen'
+        );
     }
 }
 

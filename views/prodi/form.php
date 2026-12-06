@@ -39,13 +39,22 @@
                       method="POST">
                     <?= Csrf::field() ?>
 
+                    <?php
+                    $activeCivitasCount = (int) ($activeCivitasCount ?? 0);
+                    $isDepartmentLocked = !empty($isEdit) && $activeCivitasCount > 0;
+                    $selectedDeptId     = $isDepartmentLocked
+                        ? ($prodi['department_id'] ?? '')
+                        : ($old['department_id'] ?? '');
+                    ?>
+
                     <div class="mb-3">
                         <label for="department_id" class="sigma-form-label">
                             Jurusan Induk <span class="text-danger">*</span>
                         </label>
-                        <select id="department_id" name="department_id" class="form-select sigma-input" required>
+                        <select id="department_id"
+                                class="form-select sigma-input"
+                                <?= $isDepartmentLocked ? 'disabled' : 'name="department_id" required' ?>>
                             <option value="">-- Pilih Jurusan --</option>
-                            <?php $selectedDeptId = $old['department_id'] ?? ''; ?>
                             <?php foreach ($departments as $dept): ?>
                                 <option value="<?= htmlspecialchars($dept['id']) ?>"
                                     <?= ($selectedDeptId === $dept['id']) ? 'selected' : '' ?>>
@@ -53,6 +62,13 @@
                                 </option>
                             <?php endforeach; ?>
                         </select>
+                        <?php if ($isDepartmentLocked): ?>
+                            <input type="hidden" name="department_id" value="<?= htmlspecialchars($selectedDeptId) ?>">
+                            <div class="form-text mt-1" style="color: var(--text-muted);">
+                                <i class="bi bi-lock-fill me-1"></i>
+                                Jurusan induk dikunci karena Program Studi ini masih digunakan oleh <strong><?= $activeCivitasCount ?></strong> civitas/dosen aktif. Anda tetap dapat mengubah jenjang, kode, atau nama prodi.
+                            </div>
+                        <?php endif; ?>
                     </div>
 
                     <div class="row g-3 mb-3">

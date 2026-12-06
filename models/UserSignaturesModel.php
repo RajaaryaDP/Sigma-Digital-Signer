@@ -15,17 +15,31 @@ class UserSignaturesModel
     }
 
     /**
+     * Memvalidasi format UUID agar aman untuk kolom CHAR(36) (BUG-35).
+     */
+    private function isValidUuid(?string $id): bool
+    {
+        if (!is_string($id) || $id === '') {
+            return false;
+        }
+        return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', trim($id));
+    }
+
+    /**
      * Mengambil seluruh template tanda tangan aktif milik pengguna
      * Diurutkan dari template default (is_default = 1) lalu created_at DESC
      */
     public function getByUserId(string $userId): array
     {
+        if (!$this->isValidUuid($userId)) {
+            return [];
+        }
         $stmt = $this->db->prepare(
             "SELECT * FROM user_signatures 
              WHERE user_id = ? AND deleted_at IS NULL 
              ORDER BY is_default DESC, created_at DESC"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         return $stmt->fetchAll();
     }
 
@@ -36,15 +50,19 @@ class UserSignaturesModel
     public function getById(string $id, ?string $userId = null): ?array
     {
         $id = trim(str_replace("\0", '', mb_scrub($id, 'UTF-8')));
-        if ($id === '') {
+        if (!$this->isValidUuid($id)) {
             return null;
         }
         $sql = "SELECT * FROM user_signatures WHERE id = ? AND deleted_at IS NULL";
         $params = [$id];
 
-        if (!empty($userId)) {
+        if ($userId !== null && $userId !== '') {
+            $cleanUserId = trim(str_replace("\0", '', mb_scrub($userId, 'UTF-8')));
+            if (!$this->isValidUuid($cleanUserId)) {
+                return null;
+            }
             $sql .= " AND user_id = ?";
-            $params[] = trim(str_replace("\0", '', mb_scrub($userId, 'UTF-8')));
+            $params[] = $cleanUserId;
         }
 
         $sql .= " LIMIT 1";
@@ -59,12 +77,15 @@ class UserSignaturesModel
      */
     public function getDefaultByUserId(string $userId): ?array
     {
+        if (!$this->isValidUuid($userId)) {
+            return null;
+        }
         $stmt = $this->db->prepare(
             "SELECT * FROM user_signatures 
              WHERE user_id = ? AND is_default = 1 AND deleted_at IS NULL 
              LIMIT 1"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         $row = $stmt->fetch();
         return $row ?: null;
     }
@@ -74,10 +95,13 @@ class UserSignaturesModel
      */
     public function countByUserId(string $userId): int
     {
+        if (!$this->isValidUuid($userId)) {
+            return 0;
+        }
         $stmt = $this->db->prepare(
             "SELECT COUNT(*) FROM user_signatures WHERE user_id = ? AND deleted_at IS NULL"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         return (int) $stmt->fetchColumn();
     }
 

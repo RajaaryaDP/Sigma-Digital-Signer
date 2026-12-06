@@ -4,6 +4,7 @@ require_once __DIR__ . '/../models/CivitasModel.php';
 require_once __DIR__ . '/../models/DepartmentsModel.php';
 require_once __DIR__ . '/../models/AuditLogModel.php';
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/HttpError.php';
 
 class Civitas
 {
@@ -178,9 +179,12 @@ class Civitas
         $civitas = $this->civitasModel->getById($id);
 
         if (!$civitas) {
-            http_response_code(404);
-            echo 'Data civitas tidak ditemukan.';
-            exit;
+            sigma_render_404(
+                'Data civitas tidak ditemukan.',
+                false,
+                BASE_URL . '/civitas',
+                'Kembali ke Master Civitas'
+            );
         }
 
         $departmentsWithProdi = $this->departmentsModel->getDepartmentsWithStudyPrograms();
@@ -203,9 +207,12 @@ class Civitas
         $civitas = $this->civitasModel->getById($id);
 
         if (!$civitas) {
-            http_response_code(404);
-            echo 'Data civitas tidak ditemukan.';
-            exit;
+            sigma_render_404(
+                'Data civitas tidak ditemukan.',
+                false,
+                BASE_URL . '/civitas',
+                'Kembali ke Master Civitas'
+            );
         }
 
         $departmentsWithProdi = $this->departmentsModel->getDepartmentsWithStudyPrograms();
@@ -304,9 +311,12 @@ class Civitas
         $civitas = $this->civitasModel->getById($id);
 
         if (!$civitas) {
-            http_response_code(404);
-            echo 'Data civitas tidak ditemukan.';
-            exit;
+            sigma_render_404(
+                'Data civitas tidak ditemukan.',
+                false,
+                BASE_URL . '/civitas',
+                'Kembali ke Master Civitas'
+            );
         }
 
         if ($this->civitasModel->hasActiveAdminAccount($id)) {

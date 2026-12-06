@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/HttpError.php';
 require_once __DIR__ . '/../core/StoragePath.php';
 require_once __DIR__ . '/../models/SignaturesModel.php';
 require_once __DIR__ . '/../models/DocumentsModel.php';
@@ -29,8 +30,11 @@ class Signatures
         }
 
         if (empty($_SESSION['user'])) {
-            http_response_code(401);
-            exit('Silakan masuk terlebih dahulu.');
+            sigma_render_403(
+                'Silakan masuk terlebih dahulu untuk melihat berkas tanda tangan.',
+                401,
+                '401 - Autentikasi Diperlukan'
+            );
         }
 
         $this->signaturesModel = new SignaturesModel();
@@ -49,13 +53,11 @@ class Signatures
         $signature = $this->signaturesModel->getById($id);
 
         if (!$signature) {
-            http_response_code(404);
-            exit('Tanda tangan tidak ditemukan.');
+            sigma_render_404('Tanda tangan tidak ditemukan.');
         }
 
         if (empty($signature['signature_image_path'])) {
-            http_response_code(404);
-            exit('Tanda tangan ini menggunakan format Hanya Kode QR (tanpa berkas gambar goresan fisik).');
+            sigma_render_404('Tanda tangan ini menggunakan format Hanya Kode QR (tanpa berkas gambar goresan fisik).');
         }
 
         if (!$this->isAdmin) {
@@ -63,8 +65,7 @@ class Signatures
             if ($signature['uploader_id'] !== $this->userId) {
                 $signer = $this->documentsModel->getSignerByDocAndUser($signature['document_id'], $this->userId);
                 if (!$signer) {
-                    http_response_code(403);
-                    exit('Akses ditolak: Anda tidak memiliki izin melihat tanda tangan ini.');
+                    sigma_render_403('Anda tidak memiliki izin melihat tanda tangan ini.', 403, '403 - Akses Ditolak');
                 }
             }
         }
@@ -77,8 +78,7 @@ class Signatures
         );
 
         if ($realFile === null) {
-            http_response_code(404);
-            exit('Berkas fisik tanda tangan tidak tersedia di storage server.');
+            sigma_render_404('Berkas fisik tanda tangan tidak tersedia di storage server.');
         }
 
         // Streaming respon gambar PNG dengan header proteksi

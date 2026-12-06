@@ -21,6 +21,17 @@ class DocumentsModel
         $this->db = $conn;
     }
 
+    /**
+     * Memvalidasi format UUID agar aman untuk kolom CHAR(36) (BUG-35).
+     */
+    private function isValidUuid(?string $id): bool
+    {
+        if (!is_string($id) || $id === '') {
+            return false;
+        }
+        return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', trim($id));
+    }
+
     // ─────────────────────────────────────────────────────────────
     // DOCUMENTS — Query
     // ─────────────────────────────────────────────────────────────
@@ -31,6 +42,10 @@ class DocumentsModel
      */
     public function getByUploaderId(string $uploaderId, ?string $status = null): array
     {
+        if (!$this->isValidUuid($uploaderId)) {
+            return [];
+        }
+        $uploaderId = trim($uploaderId);
         $sql = "SELECT d.*, u.name AS uploader_name
                 FROM documents d
                 JOIN users u ON d.uploader_id = u.id
@@ -102,7 +117,7 @@ class DocumentsModel
     public function getById(string $id): ?array
     {
         $id = trim(str_replace("\0", '', mb_scrub($id, 'UTF-8')));
-        if ($id === '') {
+        if (!$this->isValidUuid($id)) {
             return null;
         }
         $stmt = $this->db->prepare(
@@ -129,14 +144,17 @@ class DocumentsModel
      */
     public function countByStatusForUser(string $userId): array
     {
-        $stmt = $this->db->prepare("SELECT status, total FROM fn_document_status_counts(?)");
-        $stmt->execute([$userId]);
-        $rows = $stmt->fetchAll();
-
         $counts = [
             'draft' => 0, 'pending_review' => 0, 'approved' => 0,
             'signing' => 0, 'completed' => 0, 'rejected' => 0, 'total' => 0,
         ];
+        if (!$this->isValidUuid($userId)) {
+            return $counts;
+        }
+        $stmt = $this->db->prepare("SELECT status, total FROM fn_document_status_counts(?)");
+        $stmt->execute([trim($userId)]);
+        $rows = $stmt->fetchAll();
+
         foreach ($rows as $row) {
             $counts[$row['status']] = (int) $row['total'];
             $counts['total'] += (int) $row['total'];
@@ -171,6 +189,9 @@ class DocumentsModel
      */
     public function countPendingSignForUser(string $userId): int
     {
+        if (!$this->isValidUuid($userId)) {
+            return 0;
+        }
         $stmt = $this->db->prepare(
             "SELECT COUNT(*) FROM document_signers ds
              JOIN documents d ON ds.document_id = d.id
@@ -178,7 +199,7 @@ class DocumentsModel
                AND d.status = 'signing' AND d.deleted_at IS NULL
                AND ds.deleted_at IS NULL"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         return (int) $stmt->fetchColumn();
     }
 
@@ -187,6 +208,9 @@ class DocumentsModel
      */
     public function getPendingSignForUser(string $userId): array
     {
+        if (!$this->isValidUuid($userId)) {
+            return [];
+        }
         $stmt = $this->db->prepare(
             "SELECT d.*, ds.step_order, ds.role_title, ds.status AS signer_status,
                     u.name AS uploader_name
@@ -198,7 +222,7 @@ class DocumentsModel
                AND ds.deleted_at IS NULL
              ORDER BY d.created_at ASC"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         return $stmt->fetchAll();
     }
 
@@ -209,6 +233,9 @@ class DocumentsModel
      */
     public function getWaitingSignForUser(string $userId): array
     {
+        if (!$this->isValidUuid($userId)) {
+            return [];
+        }
         $stmt = $this->db->prepare(
             "SELECT d.*, ds.step_order, ds.status AS signer_status,
                     u.name AS uploader_name,
@@ -227,7 +254,7 @@ class DocumentsModel
                AND ds.deleted_at IS NULL
              ORDER BY d.created_at ASC"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         return $stmt->fetchAll();
     }
 
@@ -236,6 +263,9 @@ class DocumentsModel
      */
     public function countWaitingSignForUser(string $userId): int
     {
+        if (!$this->isValidUuid($userId)) {
+            return 0;
+        }
         $stmt = $this->db->prepare(
             "SELECT COUNT(*) FROM document_signers ds
              JOIN documents d ON ds.document_id = d.id
@@ -243,7 +273,7 @@ class DocumentsModel
                AND d.status = 'signing' AND d.deleted_at IS NULL
                AND ds.deleted_at IS NULL"
         );
-        $stmt->execute([$userId]);
+        $stmt->execute([trim($userId)]);
         return (int) $stmt->fetchColumn();
     }
 
@@ -256,6 +286,10 @@ class DocumentsModel
      */
     public function getAssignedSignForUser(string $userId, ?string $status = null): array
     {
+        if (!$this->isValidUuid($userId)) {
+            return [];
+        }
+        $userId = trim($userId);
         $sql = "SELECT d.*, ds.step_order, ds.role_title,
                        ds.status AS my_signer_status, ds.signed_at AS my_signed_at,
                        u.name AS uploader_name
@@ -315,6 +349,10 @@ class DocumentsModel
      */
     public function updateStatus(string $id, string $newStatus, ?string $rejectionReason = null): bool
     {
+        if (!$this->isValidUuid($id)) {
+            return false;
+        }
+        $id = trim($id);
         $sql = "UPDATE documents SET status = ?";
         $params = [$newStatus];
 
@@ -339,6 +377,10 @@ class DocumentsModel
      */
     public function delete(string $id): bool
     {
+        if (!$this->isValidUuid($id)) {
+            return false;
+        }
+        $id = trim($id);
         $ownTx = !$this->db->inTransaction();
         if ($ownTx) {
             $this->db->beginTransaction();
@@ -394,6 +436,10 @@ class DocumentsModel
      */
     public function withdrawToDraft(string $documentId): bool
     {
+        if (!$this->isValidUuid($documentId)) {
+            return false;
+        }
+        $documentId = trim($documentId);
         $ownTx = !$this->db->inTransaction();
         if ($ownTx) {
             $this->db->beginTransaction();
@@ -443,6 +489,9 @@ class DocumentsModel
      */
     public function getSignersByDocumentId(string $documentId): array
     {
+        if (!$this->isValidUuid($documentId)) {
+            return [];
+        }
         $stmt = $this->db->prepare(
             "SELECT ds.*, u.name AS signer_name, u.email AS signer_email,
                     c.identifier AS signer_identifier, c.type AS signer_type,
@@ -453,7 +502,7 @@ class DocumentsModel
              WHERE ds.document_id = ? AND ds.deleted_at IS NULL
              ORDER BY ds.step_order ASC"
         );
-        $stmt->execute([$documentId]);
+        $stmt->execute([trim($documentId)]);
         return $stmt->fetchAll();
     }
 
@@ -462,6 +511,9 @@ class DocumentsModel
      */
     public function getSignerByDocAndUser(string $documentId, string $userId): ?array
     {
+        if (!$this->isValidUuid($documentId) || !$this->isValidUuid($userId)) {
+            return null;
+        }
         $stmt = $this->db->prepare(
             "SELECT ds.*, u.name AS signer_name
              FROM document_signers ds
@@ -469,7 +521,7 @@ class DocumentsModel
              WHERE ds.document_id = ? AND ds.user_id = ? AND ds.deleted_at IS NULL
              LIMIT 1"
         );
-        $stmt->execute([$documentId, $userId]);
+        $stmt->execute([trim($documentId), trim($userId)]);
         $row = $stmt->fetch();
         return $row ?: null;
     }
@@ -502,10 +554,13 @@ class DocumentsModel
      */
     public function removeAllSigners(string $documentId): bool
     {
+        if (!$this->isValidUuid($documentId)) {
+            return false;
+        }
         $stmt = $this->db->prepare(
             "DELETE FROM document_signers WHERE document_id = ? AND status = 'waiting'"
         );
-        return $stmt->execute([$documentId]);
+        return $stmt->execute([trim($documentId)]);
     }
 
     /**
@@ -513,6 +568,9 @@ class DocumentsModel
      */
     public function updateSignerSlot(string $signerId, string $documentId, array $slot): bool
     {
+        if (!$this->isValidUuid($signerId) || !$this->isValidUuid($documentId)) {
+            return false;
+        }
         $stmt = $this->db->prepare(
             "UPDATE document_signers
              SET page_number = ?, x_percent = ?, y_percent = ?,
@@ -525,8 +583,8 @@ class DocumentsModel
             max(0.0, min(100.0, (float) $slot['y_percent'])),
             max(1.0, min(100.0, (float) $slot['width_percent'])),
             max(1.0, min(100.0, (float) $slot['height_percent'])),
-            $signerId,
-            $documentId,
+            trim($signerId),
+            trim($documentId),
         ]);
     }
 
@@ -536,6 +594,10 @@ class DocumentsModel
      */
     public function submitDocument(string $documentId, string $signatureType): bool
     {
+        if (!$this->isValidUuid($documentId)) {
+            return false;
+        }
+        $documentId = trim($documentId);
         $this->db->beginTransaction();
         try {
             if ($signatureType === 'single') {
@@ -547,7 +609,7 @@ class DocumentsModel
                 $stmt->execute([$documentId]);
 
                 if ($stmt->rowCount() === 0) {
-                    throw new \Exception('Dokumen tidak ditemukan atau tidak berstatus Draft.');
+                    throw new \DomainException('Dokumen tidak ditemukan atau tidak berstatus Draft.');
                 }
 
                 // Pastikan tepat 1 penandatangan (pengaju sendiri) yang aktif dengan civitas aktif
@@ -563,7 +625,7 @@ class DocumentsModel
                 $stmtSingleCheck->execute([$documentId]);
                 $singleMeta = $stmtSingleCheck->fetch();
                 if ((int) ($singleMeta['total_signers'] ?? 0) !== 1 || (int) ($singleMeta['valid_single'] ?? 0) !== 1) {
-                    throw new \Exception('Konfigurasi atau status civitas penandatangan dokumen mandiri tidak valid.');
+                    throw new \DomainException('Konfigurasi atau status civitas penandatangan dokumen mandiri tidak valid.');
                 }
 
                 // Aktifkan penandatangan tunggal (pengaju) sebagai giliran aktif
@@ -575,7 +637,7 @@ class DocumentsModel
                 $stmtSigner->execute([$documentId]);
 
                 if ($stmtSigner->rowCount() !== 1) {
-                    throw new \Exception('Penandatangan dokumen mandiri pada Step 1 tidak ditemukan.');
+                    throw new \DomainException('Penandatangan dokumen mandiri pada Step 1 tidak ditemukan.');
                 }
             } else {
                 // Sequential: kunci baris dokumen lebih dulu lalu validasi keutuhan jenjang & keaktifan civitas
@@ -586,7 +648,7 @@ class DocumentsModel
                 $stmt->execute([$documentId]);
 
                 if ($stmt->rowCount() === 0) {
-                    throw new \Exception('Dokumen tidak ditemukan atau tidak berstatus Draft.');
+                    throw new \DomainException('Dokumen tidak ditemukan atau tidak berstatus Draft.');
                 }
 
                 $this->assertValidSequentialSigners($documentId);
@@ -639,19 +701,19 @@ class DocumentsModel
         $maxStep          = isset($meta['max_step']) ? (int) $meta['max_step'] : 0;
 
         if ($totalSigners < 1 || $totalSigners > 20) {
-            throw new \Exception('Jumlah penandatangan dokumen berjenjang tidak valid.');
+            throw new \DomainException('Jumlah penandatangan dokumen berjenjang tidak valid.');
         }
         if ($waitingSigners !== $totalSigners) {
-            throw new \Exception('Status awal penandatangan dokumen tidak valid.');
+            throw new \DomainException('Status awal penandatangan dokumen tidak valid.');
         }
         if ($selfSigners > 0) {
-            throw new \Exception('Pengaju dokumen tidak diizinkan menjadi penandatangan pada alur berjenjang.');
+            throw new \DomainException('Pengaju dokumen tidak diizinkan menjadi penandatangan pada alur berjenjang.');
         }
         if ($activeValidUsers !== $totalSigners) {
-            throw new \Exception('Terdapat penandatangan yang akun atau data civitasnya sudah tidak aktif.');
+            throw new \DomainException('Terdapat penandatangan yang akun atau data civitasnya sudah tidak aktif.');
         }
         if ($distinctSteps !== $totalSigners || $minStep !== 1 || $maxStep !== $totalSigners) {
-            throw new \Exception('Urutan jenjang penandatangan dokumen tidak berurutan atau duplikat.');
+            throw new \DomainException('Urutan jenjang penandatangan dokumen tidak berurutan atau duplikat.');
         }
     }
 
@@ -746,12 +808,15 @@ class DocumentsModel
      */
     public function allSignerSlotsConfigured(string $documentId): bool
     {
+        if (!$this->isValidUuid($documentId)) {
+            return false;
+        }
         $stmt = $this->db->prepare(
             "SELECT COUNT(*) FROM document_signers
              WHERE document_id = ? AND deleted_at IS NULL
                AND (x_percent = 0 AND y_percent = 0)"
         );
-        $stmt->execute([$documentId]);
+        $stmt->execute([trim($documentId)]);
         return (int) $stmt->fetchColumn() === 0;
     }
 
@@ -760,11 +825,14 @@ class DocumentsModel
      */
     public function countSigners(string $documentId): int
     {
+        if (!$this->isValidUuid($documentId)) {
+            return 0;
+        }
         $stmt = $this->db->prepare(
             "SELECT COUNT(*) FROM document_signers
              WHERE document_id = ? AND deleted_at IS NULL"
         );
-        $stmt->execute([$documentId]);
+        $stmt->execute([trim($documentId)]);
         return (int) $stmt->fetchColumn();
     }
 
@@ -780,6 +848,11 @@ class DocumentsModel
      */
     public function approveDocument(string $documentId, string $adminId): bool
     {
+        if (!$this->isValidUuid($documentId) || !$this->isValidUuid($adminId)) {
+            throw new \DomainException('Parameter persetujuan dokumen tidak valid.');
+        }
+        $documentId = trim($documentId);
+        $adminId    = trim($adminId);
         $this->db->beginTransaction();
         try {
             // Update status dokumen menjadi signing dan catat reviewer (kunci documents lebih dulu)
@@ -794,7 +867,7 @@ class DocumentsModel
             $stmt->execute([$adminId, $documentId]);
 
             if ($stmt->rowCount() === 0) {
-                throw new \Exception('Dokumen tidak ditemukan atau sudah tidak berstatus Menunggu Review.');
+                throw new \DomainException('Dokumen tidak ditemukan atau sudah tidak berstatus Menunggu Review.');
             }
 
             // Validasi ulang keutuhan jenjang 1..N & keaktifan civitas seluruh penandatangan (SE-03 & SE-04)
@@ -809,7 +882,7 @@ class DocumentsModel
             $stmtSigner->execute([$documentId]);
 
             if ($stmtSigner->rowCount() !== 1) {
-                throw new \Exception('Gagal mengaktifkan penandatangan urutan pertama (Step 1 tidak valid).');
+                throw new \DomainException('Gagal mengaktifkan penandatangan urutan pertama (Step 1 tidak valid).');
             }
 
             $this->db->commit();
@@ -828,6 +901,9 @@ class DocumentsModel
      */
     public function rejectDocument(string $documentId, string $adminId, string $rejectionReason): bool
     {
+        if (!$this->isValidUuid($documentId) || !$this->isValidUuid($adminId)) {
+            throw new \DomainException('Parameter penolakan dokumen tidak valid.');
+        }
         $stmt = $this->db->prepare(
             "UPDATE documents
              SET status = 'rejected',
@@ -836,10 +912,10 @@ class DocumentsModel
                  reviewed_at = NOW()
              WHERE id = ? AND status = 'pending_review' AND deleted_at IS NULL"
         );
-        $stmt->execute([$rejectionReason, $adminId, $documentId]);
+        $stmt->execute([$rejectionReason, trim($adminId), trim($documentId)]);
 
         if ($stmt->rowCount() === 0) {
-            throw new \Exception('Dokumen tidak ditemukan atau sudah tidak berstatus Menunggu Review.');
+            throw new \DomainException('Dokumen tidak ditemukan atau sudah tidak berstatus Menunggu Review.');
         }
 
         return true;
@@ -868,7 +944,7 @@ class DocumentsModel
         $cleanIp     = $ipAddress !== null ? mb_substr(trim(str_replace("\0", '', mb_scrub($ipAddress, 'UTF-8'))), 0, 45) : null;
         $cleanUa     = $userAgent !== null ? trim(str_replace("\0", '', mb_scrub($userAgent, 'UTF-8'))) : null;
 
-        if ($cleanId === '' || $cleanAdmin === '' || $cleanReason === '') {
+        if (!$this->isValidUuid($cleanId) || !$this->isValidUuid($cleanAdmin) || $cleanReason === '') {
             throw new \RuntimeException('Parameter pembatalan dokumen tidak valid.');
         }
 

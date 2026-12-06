@@ -24,6 +24,17 @@ class CivitasModel
     }
 
     /**
+     * Memvalidasi format UUID agar aman untuk kolom CHAR(36) (BUG-35).
+     */
+    private function isValidUuid(?string $id): bool
+    {
+        if (!is_string($id) || $id === '') {
+            return false;
+        }
+        return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', trim($id));
+    }
+
+    /**
      * Memvalidasi domain email terhadap daftar domain yang diizinkan serta
      * kesesuaian domain kampus dengan kategori civitas (jika `$civitasType` diisi).
      * Mengembalikan pesan error ramah atau `null` bila valid.
@@ -118,7 +129,7 @@ class CivitasModel
     public function getById(string $id): ?array
     {
         $id = trim(str_replace("\0", '', mb_scrub($id, 'UTF-8')));
-        if ($id === '') {
+        if (!$this->isValidUuid($id)) {
             return null;
         }
         $stmt = $this->db->prepare(
@@ -150,7 +161,7 @@ class CivitasModel
         $sql = "SELECT id, identifier FROM civitas WHERE LOWER(identifier) = LOWER(?) AND deleted_at IS NULL";
         $params = [$identifier];
 
-        if (!empty($excludeId)) {
+        if (!empty($excludeId) && $this->isValidUuid($excludeId)) {
             $sql .= " AND id != ?";
             $params[] = trim(str_replace("\0", '', mb_scrub($excludeId, 'UTF-8')));
         }
@@ -171,7 +182,7 @@ class CivitasModel
         $sql = "SELECT id, email FROM civitas WHERE LOWER(email) = LOWER(?) AND deleted_at IS NULL";
         $params = [$email];
 
-        if (!empty($excludeId)) {
+        if (!empty($excludeId) && $this->isValidUuid($excludeId)) {
             $sql .= " AND id != ?";
             $params[] = trim(str_replace("\0", '', mb_scrub($excludeId, 'UTF-8')));
         }
@@ -272,7 +283,7 @@ class CivitasModel
         $sql    = "SELECT 1 FROM users WHERE LOWER(email) = LOWER(?) AND deleted_at IS NULL";
         $params = [$cleanEmail];
 
-        if (!empty($excludeCivitasId)) {
+        if (!empty($excludeCivitasId) && $this->isValidUuid($excludeCivitasId)) {
             $sql     .= " AND (civitas_id IS NULL OR civitas_id != ?)";
             $params[] = trim(str_replace("\0", '', mb_scrub($excludeCivitasId, 'UTF-8')));
         }
@@ -289,7 +300,7 @@ class CivitasModel
     public function hasActiveAdminAccount(string $civitasId): bool
     {
         $cleanId = trim(str_replace("\0", '', mb_scrub($civitasId, 'UTF-8')));
-        if ($cleanId === '') {
+        if (!$this->isValidUuid($cleanId)) {
             return false;
         }
         $stmt = $this->db->prepare(
@@ -311,7 +322,7 @@ class CivitasModel
     public function countActiveSigningAssignments(string $civitasId): int
     {
         $cleanId = trim(str_replace("\0", '', mb_scrub($civitasId, 'UTF-8')));
-        if ($cleanId === '') {
+        if (!$this->isValidUuid($cleanId)) {
             return 0;
         }
 
@@ -329,7 +340,7 @@ class CivitasModel
     public function getActiveSigningAssignments(string $civitasId, int $limit = 3): array
     {
         $cleanId = trim(str_replace("\0", '', mb_scrub($civitasId, 'UTF-8')));
-        if ($cleanId === '') {
+        if (!$this->isValidUuid($cleanId)) {
             return ['count' => 0, 'documents' => []];
         }
 
@@ -372,6 +383,9 @@ class CivitasModel
     public function update(string $id, array $data): bool
     {
         $cleanId      = trim(str_replace("\0", '', mb_scrub($id, 'UTF-8')));
+        if (!$this->isValidUuid($cleanId)) {
+            return false;
+        }
         $departmentId = !empty($data['department_id']) ? trim((string) $data['department_id']) : null;
         $cleanIdent   = mb_substr(trim(str_replace("\0", '', mb_scrub((string) $data['identifier'], 'UTF-8'))), 0, 64);
         $cleanName    = mb_substr(trim(str_replace("\0", '', mb_scrub((string) $data['name'], 'UTF-8'))), 0, 255);
@@ -453,7 +467,7 @@ class CivitasModel
         $cleanId          = trim(str_replace("\0", '', mb_scrub($id, 'UTF-8')));
         $deactivatedUsers = 0;
 
-        if ($cleanId === '') {
+        if (!$this->isValidUuid($cleanId)) {
             return false;
         }
 

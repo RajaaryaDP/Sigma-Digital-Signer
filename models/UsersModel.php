@@ -15,6 +15,17 @@ class UsersModel
     }
 
     /**
+     * Memvalidasi format UUID agar aman untuk kolom CHAR(36) (BUG-35).
+     */
+    private function isValidUuid(?string $id): bool
+    {
+        if (!is_string($id) || $id === '') {
+            return false;
+        }
+        return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', trim($id));
+    }
+
+    /**
      * Mengambil user berdasarkan email aktif (deleted_at IS NULL)
      * Mengikutsertakan join ke tabel civitas untuk data profil resmi
      */
@@ -49,7 +60,7 @@ class UsersModel
     public function getById($id)
     {
         $cleanId = trim(str_replace("\0", '', mb_scrub((string) $id, 'UTF-8')));
-        if ($cleanId === '') {
+        if (!$this->isValidUuid($cleanId)) {
             return null;
         }
         $stmt = $this->db->prepare(
@@ -93,7 +104,7 @@ class UsersModel
     public function getByCivitasId(string $civitasId): ?array
     {
         $cleanCivitasId = trim(str_replace("\0", '', mb_scrub($civitasId, 'UTF-8')));
-        if ($cleanCivitasId === '') {
+        if (!$this->isValidUuid($cleanCivitasId)) {
             return null;
         }
         $stmt = $this->db->prepare(

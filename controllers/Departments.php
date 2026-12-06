@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../models/DepartmentsModel.php';
 require_once __DIR__ . '/../models/AuditLogModel.php';
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/HttpError.php';
 
 class Departments
 {
@@ -72,8 +73,8 @@ class Departments
     public function store()
     {
         $input = [
-            'code' => strtoupper(trim((string) ($_POST['code'] ?? ''))),
-            'name' => trim((string) ($_POST['name'] ?? '')),
+            'code' => strtoupper(trim(is_string($_POST['code'] ?? null) ? $_POST['code'] : '')),
+            'name' => trim(is_string($_POST['name'] ?? null) ? $_POST['name'] : ''),
         ];
 
         $errors = $this->validateDepartment($input);
@@ -94,16 +95,29 @@ class Departments
         } catch (\PDOException $e) {
             if ($e->getCode() === '23505') {
                 $errors[] = 'Nama atau kode jurusan tersebut sudah terdaftar.';
-                $this->load->view('views/departments/form.php', [
-                    'title'      => 'Tambah Jurusan — SIGMA',
-                    'isEdit'     => false,
-                    'department' => null,
-                    'old'        => $input,
-                    'errors'     => $errors,
-                ]);
-                return;
+            } else {
+                error_log('[Departments::store] ' . $e->getMessage());
+                $errors[] = 'Terjadi kesalahan saat menyimpan data jurusan. Silakan coba kembali.';
             }
-            throw $e;
+            $this->load->view('views/departments/form.php', [
+                'title'      => 'Tambah Jurusan — SIGMA',
+                'isEdit'     => false,
+                'department' => null,
+                'old'        => $input,
+                'errors'     => $errors,
+            ]);
+            return;
+        } catch (\Throwable $e) {
+            error_log('[Departments::store] ' . $e->getMessage());
+            $errors[] = 'Terjadi kesalahan saat menyimpan data jurusan. Silakan coba kembali.';
+            $this->load->view('views/departments/form.php', [
+                'title'      => 'Tambah Jurusan — SIGMA',
+                'isEdit'     => false,
+                'department' => null,
+                'old'        => $input,
+                'errors'     => $errors,
+            ]);
+            return;
         }
 
         $this->audit->log($this->adminId, 'department.create', [
@@ -150,8 +164,8 @@ class Departments
         }
 
         $input = [
-            'code' => strtoupper(trim((string) ($_POST['code'] ?? ''))),
-            'name' => trim((string) ($_POST['name'] ?? '')),
+            'code' => strtoupper(trim(is_string($_POST['code'] ?? null) ? $_POST['code'] : '')),
+            'name' => trim(is_string($_POST['name'] ?? null) ? $_POST['name'] : ''),
         ];
 
         $errors = $this->validateDepartment($input, $id);
@@ -172,16 +186,29 @@ class Departments
         } catch (\PDOException $e) {
             if ($e->getCode() === '23505') {
                 $errors[] = 'Nama atau kode jurusan tersebut sudah digunakan oleh jurusan lain.';
-                $this->load->view('views/departments/form.php', [
-                    'title'      => 'Ubah Jurusan — SIGMA',
-                    'isEdit'     => true,
-                    'department' => $department,
-                    'old'        => $input,
-                    'errors'     => $errors,
-                ]);
-                return;
+            } else {
+                error_log('[Departments::update] ' . $e->getMessage());
+                $errors[] = 'Terjadi kesalahan saat memperbarui data jurusan. Silakan coba kembali.';
             }
-            throw $e;
+            $this->load->view('views/departments/form.php', [
+                'title'      => 'Ubah Jurusan — SIGMA',
+                'isEdit'     => true,
+                'department' => $department,
+                'old'        => $input,
+                'errors'     => $errors,
+            ]);
+            return;
+        } catch (\Throwable $e) {
+            error_log('[Departments::update] ' . $e->getMessage());
+            $errors[] = 'Terjadi kesalahan saat memperbarui data jurusan. Silakan coba kembali.';
+            $this->load->view('views/departments/form.php', [
+                'title'      => 'Ubah Jurusan — SIGMA',
+                'isEdit'     => true,
+                'department' => $department,
+                'old'        => $input,
+                'errors'     => $errors,
+            ]);
+            return;
         }
 
         $this->audit->log($this->adminId, 'department.update', [
@@ -231,18 +258,26 @@ class Departments
             exit;
         }
 
-        $this->model->softDeleteDepartment($id);
+        try {
+            $this->model->softDeleteDepartment($id);
 
-        $this->audit->log($this->adminId, 'department.delete', [
-            'department_id' => $id,
-            'code'          => $department['code'],
-            'name'          => $department['name'],
-        ]);
+            $this->audit->log($this->adminId, 'department.delete', [
+                'department_id' => $id,
+                'code'          => $department['code'],
+                'name'          => $department['name'],
+            ]);
 
-        $_SESSION['flash'] = [
-            'type'    => 'success',
-            'message' => 'Jurusan "' . $department['name'] . '" berhasil dihapus.'
-        ];
+            $_SESSION['flash'] = [
+                'type'    => 'success',
+                'message' => 'Jurusan "' . $department['name'] . '" berhasil dihapus.'
+            ];
+        } catch (\Throwable $e) {
+            error_log('[Departments::delete] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menghapus data jurusan. Silakan coba kembali.'
+            ];
+        }
         header('Location: ' . BASE_URL . '/departments');
         exit;
     }
@@ -277,9 +312,12 @@ class Departments
 
     private function render404(): void
     {
-        http_response_code(404);
-        echo '404 Not Found';
-        exit;
+        sigma_render_404(
+            'Data jurusan yang diminta tidak ditemukan.',
+            false,
+            BASE_URL . '/departments',
+            'Kembali ke Master Jurusan & Prodi'
+        );
     }
 }
 

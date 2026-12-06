@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/HttpError.php';
 require_once __DIR__ . '/../core/SignatureImageValidator.php';
 require_once __DIR__ . '/../core/StoragePath.php';
 require_once __DIR__ . '/../models/DocumentsModel.php';
@@ -257,8 +258,8 @@ class Documents
         }
 
         // Validasi penandatangan (sequential wajib ≥ 1 penandatangan; single mengabaikan input penandatangan)
-        $signerUserIds    = $_POST['signer_user_id'] ?? [];
-        $signerRoles      = $_POST['signer_role_title'] ?? [];
+        $signerUserIds    = is_array($_POST['signer_user_id'] ?? null) ? $_POST['signer_user_id'] : [];
+        $signerRoles      = is_array($_POST['signer_role_title'] ?? null) ? $_POST['signer_role_title'] : [];
         $validSigners     = [];
         $availableSigners = ($signatureType === 'sequential')
             ? $this->model->getAvailableSigners(null, $this->userId)
@@ -442,13 +443,9 @@ class Documents
             }
 
             error_log('[Documents::store] ' . $e->getMessage());
-            $safeMsg = ($e instanceof \PDOException)
-                ? 'Gagal menyimpan dokumen. Silakan coba kembali.'
-                : 'Gagal menyimpan dokumen: ' . $e->getMessage();
-
             $_SESSION['flash'] = [
                 'type'    => 'danger',
-                'message' => $safeMsg
+                'message' => 'Gagal menyimpan dokumen. Silakan coba kembali.'
             ];
             header('Location: ' . BASE_URL . '/documents/create');
             exit;
@@ -462,9 +459,7 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Akses: admin bisa lihat semua, user hanya milik sendiri atau yang mengundangnya
@@ -472,9 +467,7 @@ class Documents
         if (!$this->isAdmin) {
             $mySigner = $this->model->getSignerByDocAndUser($id, $this->userId);
             if ($doc['uploader_id'] !== $this->userId && !$mySigner) {
-                http_response_code(403);
-                echo '<h1>403 — Akses Ditolak</h1><p>Anda tidak memiliki akses ke dokumen ini.</p>';
-                return;
+                sigma_render_403('Anda tidak memiliki akses ke dokumen ini.', 403, '403 - Akses Ditolak');
             }
         }
 
@@ -519,16 +512,12 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Hanya pengaju yang bisa mengatur slot, dan hanya saat status draft
         if ($doc['uploader_id'] !== $this->userId) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1><p>Hanya pengaju dokumen yang dapat mengatur slot tanda tangan.</p>';
-            return;
+            sigma_render_403('Hanya pengaju dokumen yang dapat mengatur slot tanda tangan.', 403, '403 - Akses Ditolak');
         }
 
         if ($doc['status'] !== 'draft') {
@@ -566,15 +555,11 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         if ($doc['uploader_id'] !== $this->userId) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1>';
-            return;
+            sigma_render_403('Anda tidak memiliki izin untuk mengubah dokumen ini.', 403, '403 - Akses Ditolak');
         }
 
         // Keamanan State Guard: Slot koordinat hanya dapat dimutasi saat dokumen berstatus Draft
@@ -684,15 +669,18 @@ class Documents
                 // Dokumen mandiri: lanjut langsung ke halaman penandatanganan (Task 7)
                 header('Location: ' . BASE_URL . '/documents/' . $id . ($isSingle ? '/sign' : ''));
                 exit;
-            } catch (\Throwable $e) {
-                error_log('[Documents::update/arrange] ' . $e->getMessage());
-                $safeMsg = ($e instanceof \PDOException)
-                    ? 'Gagal mengajukan dokumen. Silakan coba kembali.'
-                    : 'Gagal mengajukan dokumen: ' . $e->getMessage();
-
+            } catch (\DomainException $e) {
                 $_SESSION['flash'] = [
                     'type'    => 'danger',
-                    'message' => $safeMsg
+                    'message' => $e->getMessage()
+                ];
+                header('Location: ' . BASE_URL . '/documents/' . $id . '/arrange');
+                exit;
+            } catch (\Throwable $e) {
+                error_log('[Documents::update/arrange] ' . $e->getMessage());
+                $_SESSION['flash'] = [
+                    'type'    => 'danger',
+                    'message' => 'Gagal mengajukan dokumen. Silakan coba kembali.'
                 ];
                 header('Location: ' . BASE_URL . '/documents/' . $id . '/arrange');
                 exit;
@@ -722,16 +710,12 @@ class Documents
     {
         // Guard: Hanya Administrator
         if (!$this->isAdmin) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1><p>Hanya Administrator yang memiliki wewenang untuk menyetujui dokumen.</p>';
-            return;
+            sigma_render_403('Hanya Administrator yang memiliki wewenang untuk menyetujui dokumen.', 403, '403 - Akses Ditolak');
         }
 
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Status harus pending_review
@@ -760,15 +744,16 @@ class Documents
                 'type'    => 'success',
                 'message' => 'Dokumen "' . $doc['title'] . '" berhasil disetujui. Berkas kini diteruskan ke penandatangan urutan pertama.'
             ];
-        } catch (\Throwable $e) {
-            error_log('[Documents::approve] ' . $e->getMessage());
-            $safeMsg = ($e instanceof \PDOException)
-                ? 'Gagal menyetujui dokumen. Silakan coba kembali.'
-                : 'Terjadi kesalahan saat menyetujui dokumen: ' . $e->getMessage();
-
+        } catch (\DomainException $e) {
             $_SESSION['flash'] = [
                 'type'    => 'danger',
-                'message' => $safeMsg
+                'message' => $e->getMessage()
+            ];
+        } catch (\Throwable $e) {
+            error_log('[Documents::approve] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menyetujui dokumen. Silakan coba kembali.'
             ];
         }
 
@@ -783,16 +768,12 @@ class Documents
     {
         // Guard: Hanya Administrator
         if (!$this->isAdmin) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1><p>Hanya Administrator yang memiliki wewenang untuk menolak dokumen.</p>';
-            return;
+            sigma_render_403('Hanya Administrator yang memiliki wewenang untuk menolak dokumen.', 403, '403 - Akses Ditolak');
         }
 
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Status harus pending_review
@@ -832,15 +813,16 @@ class Documents
                 'type'    => 'success',
                 'message' => 'Dokumen "' . $doc['title'] . '" telah ditolak. Alasan penolakan dicatat permanen pada berkas arsip.'
             ];
-        } catch (\Throwable $e) {
-            error_log('[Documents::reject] ' . $e->getMessage());
-            $safeMsg = ($e instanceof \PDOException)
-                ? 'Gagal menolak dokumen. Silakan coba kembali.'
-                : 'Terjadi kesalahan saat menolak dokumen: ' . $e->getMessage();
-
+        } catch (\DomainException $e) {
             $_SESSION['flash'] = [
                 'type'    => 'danger',
-                'message' => $safeMsg
+                'message' => $e->getMessage()
+            ];
+        } catch (\Throwable $e) {
+            error_log('[Documents::reject] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menolak dokumen. Silakan coba kembali.'
             ];
         }
 
@@ -855,16 +837,12 @@ class Documents
     {
         // Guard: Hanya Administrator
         if (!$this->isAdmin) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1><p>Hanya Administrator yang memiliki wewenang untuk membatalkan proses penandatanganan dokumen.</p>';
-            return;
+            sigma_render_403('Hanya Administrator yang memiliki wewenang untuk membatalkan proses penandatanganan dokumen.', 403, '403 - Akses Ditolak');
         }
 
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         if (!in_array($doc['status'], ['approved', 'signing'], true)) {
@@ -927,9 +905,7 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Administrator bukan aktor penandatangan
@@ -945,9 +921,7 @@ class Documents
         // Pengguna harus menjadi salah satu penandatangan dokumen ini
         $signer = $this->model->getSignerByDocAndUser($id, $this->userId);
         if (!$signer) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1><p>Anda bukan penandatangan yang ditugaskan pada dokumen ini.</p>';
-            return;
+            sigma_render_403('Anda bukan penandatangan yang ditugaskan pada dokumen ini.', 403, '403 - Akses Ditolak');
         }
 
         // POST → proses penyimpanan tanda tangan
@@ -1212,6 +1186,16 @@ class Documents
                     'message' => 'Tanda tangan berhasil. Giliran diteruskan ke Tahap ' . $nextStep . '.'
                 ];
             }
+        } catch (\DomainException $e) {
+            // Hapus salinan fisik bila transaksi gagal
+            if ($destPath !== null && file_exists($destPath)) {
+                @unlink($destPath);
+            }
+
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => $e->getMessage()
+            ];
         } catch (\Throwable $e) {
             // Hapus salinan fisik bila transaksi gagal
             if ($destPath !== null && file_exists($destPath)) {
@@ -1219,13 +1203,9 @@ class Documents
             }
 
             error_log('[Documents::sign] ' . $e->getMessage());
-            $safeMsg = ($e instanceof \PDOException)
-                ? 'Gagal menyimpan tanda tangan. Silakan coba kembali.'
-                : 'Gagal menyimpan tanda tangan: ' . $e->getMessage();
-
             $_SESSION['flash'] = [
                 'type'    => 'danger',
-                'message' => $safeMsg
+                'message' => 'Gagal menyimpan tanda tangan. Silakan periksa status dokumen dan coba kembali.'
             ];
         }
 
@@ -1259,9 +1239,7 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Administrator bukan aktor penandatangan
@@ -1273,9 +1251,7 @@ class Documents
 
         $signer = $this->model->getSignerByDocAndUser($id, $this->userId);
         if (!$signer) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1><p>Anda bukan penandatangan yang ditugaskan pada dokumen ini.</p>';
-            return;
+            sigma_render_403('Anda bukan penandatangan yang ditugaskan pada dokumen ini.', 403, '403 - Akses Ditolak');
         }
 
         // Guard ADR-01: hanya penandatangan giliran aktif yang boleh menolak
@@ -1311,15 +1287,16 @@ class Documents
                 'type'    => 'warning',
                 'message' => 'Anda telah menolak dokumen "' . $doc['title'] . '". Dokumen berstatus Arsip Batal Permanen.'
             ];
-        } catch (\Throwable $e) {
-            error_log('[Documents::decline] ' . $e->getMessage());
-            $safeMsg = ($e instanceof \PDOException)
-                ? 'Gagal menolak dokumen. Silakan coba kembali.'
-                : 'Terjadi kesalahan saat menolak dokumen: ' . $e->getMessage();
-
+        } catch (\DomainException $e) {
             $_SESSION['flash'] = [
                 'type'    => 'danger',
-                'message' => $safeMsg
+                'message' => $e->getMessage()
+            ];
+        } catch (\Throwable $e) {
+            error_log('[Documents::decline] ' . $e->getMessage());
+            $_SESSION['flash'] = [
+                'type'    => 'danger',
+                'message' => 'Gagal menolak dokumen. Silakan coba kembali.'
             ];
         }
 
@@ -1334,16 +1311,12 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Hanya pengaju pemilik dokumen yang berhak membatalkan draft pribadinya
         if ($doc['uploader_id'] !== $this->userId) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1>';
-            return;
+            sigma_render_403('Hanya pengaju dokumen yang dapat membatalkan draft ini.', 403, '403 - Akses Ditolak');
         }
 
         if ($doc['status'] !== 'draft') {
@@ -1391,7 +1364,7 @@ class Documents
                 'message' => 'Draft dokumen "' . $doc['title'] . '" berhasil dibatalkan dan dihapus.'
             ];
 
-            $redirectTo = $_POST['redirect_to'] ?? 'documents';
+            $redirectTo = isset($_POST['redirect_to']) && is_string($_POST['redirect_to']) ? trim($_POST['redirect_to']) : 'documents';
             if ($redirectTo === 'create' && !$this->isAdmin) {
                 header('Location: ' . BASE_URL . '/documents/create');
                 exit;
@@ -1399,7 +1372,7 @@ class Documents
 
             $targetUrl = BASE_URL . '/documents';
             $validStatuses = ['draft', 'pending_review', 'approved', 'signing', 'completed', 'rejected'];
-            $statusFilter = $_POST['status_filter'] ?? '';
+            $statusFilter = isset($_POST['status_filter']) && is_string($_POST['status_filter']) ? trim($_POST['status_filter']) : '';
             if (in_array($statusFilter, $validStatuses, true)) {
                 $targetUrl .= '?status=' . rawurlencode($statusFilter);
             }
@@ -1424,16 +1397,12 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            echo '<h1>404 — Dokumen Tidak Ditemukan</h1>';
-            return;
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Hanya pengaju pemilik dokumen yang berhak menarik pengajuannya
         if ($doc['uploader_id'] !== $this->userId) {
-            http_response_code(403);
-            echo '<h1>403 — Akses Ditolak</h1>';
-            return;
+            sigma_render_403('Hanya pengaju dokumen yang dapat menarik pengajuan ini.', 403, '403 - Akses Ditolak');
         }
 
         if ($doc['status'] !== 'pending_review') {
@@ -1487,16 +1456,14 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            exit('Dokumen tidak ditemukan.');
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Akses: admin, pengaju, atau penandatangan
         if (!$this->isAdmin && $doc['uploader_id'] !== $this->userId) {
             $signer = $this->model->getSignerByDocAndUser($id, $this->userId);
             if (!$signer) {
-                http_response_code(403);
-                exit('Akses ditolak.');
+                sigma_render_403('Anda tidak memiliki izin untuk melihat pratinjau dokumen ini.', 403, '403 - Akses Ditolak');
             }
 
             // Catat read_at jika belum pernah dibaca oleh penandatangan ini
@@ -1535,8 +1502,7 @@ class Documents
 
         $realFile = StoragePath::resolve((string) ($targetFileRel ?? ''), 'documents', ['pdf'], $this->storageDir);
         if ($realFile === null) {
-            http_response_code(404);
-            exit('Berkas fisik PDF tidak tersedia di storage server.');
+            sigma_render_404('Berkas fisik PDF tidak tersedia di storage server.');
         }
 
         $cleanDisplayName = preg_replace('/[\x00-\x1F\x7F"]/', '', basename($displayName));
@@ -1559,16 +1525,14 @@ class Documents
     {
         $doc = $this->model->getById($id);
         if (!$doc) {
-            http_response_code(404);
-            exit('Dokumen tidak ditemukan.');
+            sigma_render_404('Dokumen yang Anda cari tidak ditemukan.');
         }
 
         // Akses: admin, pengaju, atau penandatangan
         if (!$this->isAdmin && $doc['uploader_id'] !== $this->userId) {
             $signer = $this->model->getSignerByDocAndUser($id, $this->userId);
             if (!$signer) {
-                http_response_code(403);
-                exit('Akses ditolak.');
+                sigma_render_403('Anda tidak memiliki izin untuk mengunduh dokumen ini.', 403, '403 - Akses Ditolak');
             }
         }
 
@@ -1615,8 +1579,7 @@ class Documents
 
         $realFile = StoragePath::resolve((string) ($targetFileRel ?? ''), 'documents', ['pdf'], $this->storageDir);
         if ($realFile === null) {
-            http_response_code(404);
-            exit('Berkas fisik PDF tidak tersedia.');
+            sigma_render_404('Berkas fisik PDF tidak tersedia di storage server.');
         }
 
         // Jejak audit pengunduhan dokumen (NFR-1 / NFR-3)

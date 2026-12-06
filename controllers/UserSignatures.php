@@ -3,11 +3,15 @@
 require_once __DIR__ . '/../models/UserSignaturesModel.php';
 require_once __DIR__ . '/../models/AuditLogModel.php';
 require_once __DIR__ . '/../core/Loader.php';
+require_once __DIR__ . '/../core/HttpError.php';
 require_once __DIR__ . '/../core/SignatureImageValidator.php';
 require_once __DIR__ . '/../core/StoragePath.php';
 
 class UserSignatures
 {
+    /** Batas maksimal template tanda tangan aktif per pengguna (BUG-35) */
+    public const MAX_TEMPLATES_PER_USER = 10;
+
     private $signatureModel;
     private $auditModel;
     private $load;
@@ -86,6 +90,15 @@ class UserSignatures
         $this->requireSignerRole();
 
         $existingCount = $this->signatureModel->countByUserId($this->userId);
+        if ($existingCount >= self::MAX_TEMPLATES_PER_USER) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Anda telah mencapai batas maksimal ' . self::MAX_TEMPLATES_PER_USER
+                    . ' template tanda tangan aktif. Hapus salah satu template lama terlebih dahulu sebelum membuat yang baru.'
+            ];
+            header('Location: ' . BASE_URL . '/user-signatures');
+            exit;
+        }
 
         $this->load->view('views/user-signatures/form.php', [
             'title'         => 'Buat Template Tanda Tangan — SIGMA',
@@ -107,8 +120,19 @@ class UserSignatures
     {
         $this->requireSignerRole();
 
+        $existingCount = $this->signatureModel->countByUserId($this->userId);
+        if ($existingCount >= self::MAX_TEMPLATES_PER_USER) {
+            $_SESSION['flash'] = [
+                'type'    => 'warning',
+                'message' => 'Anda telah mencapai batas maksimal ' . self::MAX_TEMPLATES_PER_USER
+                    . ' template tanda tangan aktif. Hapus salah satu template lama terlebih dahulu sebelum membuat yang baru.'
+            ];
+            header('Location: ' . BASE_URL . '/user-signatures');
+            exit;
+        }
+
         $label       = isset($_POST['label']) && is_string($_POST['label']) ? trim($_POST['label']) : '';
-        $isDefault   = !empty($_POST['is_default']) ? 1 : 0;
+        $isDefault   = (is_scalar($_POST['is_default'] ?? null) && !empty($_POST['is_default'])) ? 1 : 0;
         $inputMethod = isset($_POST['input_method']) && is_string($_POST['input_method']) ? trim($_POST['input_method']) : 'canvas';
         $errors      = [];
 
@@ -189,13 +213,9 @@ class UserSignatures
             }
 
             error_log('[UserSignatures::store] ' . $e->getMessage());
-            $safeMsg = ($e instanceof \PDOException)
-                ? 'Gagal menyimpan template tanda tangan. Silakan coba kembali.'
-                : 'Gagal menyimpan template tanda tangan: ' . $e->getMessage();
-
             $_SESSION['flash'] = [
                 'type'    => 'danger',
-                'message' => $safeMsg
+                'message' => 'Gagal menyimpan template tanda tangan. Silakan coba kembali.'
             ];
 
             header('Location: ' . BASE_URL . '/user-signatures/create');
@@ -212,9 +232,12 @@ class UserSignatures
 
         $target = $this->signatureModel->getById($id, $this->userId);
         if (!$target) {
-            http_response_code(404);
-            echo '404 - Template tanda tangan tidak ditemukan.';
-            exit;
+            sigma_render_404(
+                'Template tanda tangan tidak ditemukan.',
+                false,
+                BASE_URL . '/user-signatures',
+                'Kembali ke Template Tanda Tangan'
+            );
         }
 
         $actionType = isset($_POST['action_type']) && is_string($_POST['action_type']) ? $_POST['action_type'] : '';
@@ -272,9 +295,12 @@ class UserSignatures
 
         $target = $this->signatureModel->getById($id, $this->userId);
         if (!$target) {
-            http_response_code(404);
-            echo '404 - Template tanda tangan tidak ditemukan.';
-            exit;
+            sigma_render_404(
+                'Template tanda tangan tidak ditemukan.',
+                false,
+                BASE_URL . '/user-signatures',
+                'Kembali ke Template Tanda Tangan'
+            );
         }
 
         try {
@@ -310,13 +336,11 @@ class UserSignatures
         $signature = $this->signatureModel->getById($id);
 
         if (!$signature) {
-            http_response_code(404);
-            exit('Gambar tanda tangan tidak ditemukan.');
+            sigma_render_404('Gambar tanda tangan tidak ditemukan.');
         }
 
         if ($signature['user_id'] !== $this->userId && !$this->isAdmin) {
-            http_response_code(403);
-            exit('Akses ditolak: Anda tidak memiliki izin untuk melihat tanda tangan ini.');
+            sigma_render_403('Anda tidak memiliki izin untuk melihat template tanda tangan ini.', 403, '403 - Akses Ditolak');
         }
 
         $realFile = StoragePath::resolve(
@@ -327,8 +351,7 @@ class UserSignatures
         );
 
         if ($realFile === null) {
-            http_response_code(404);
-            exit('Berkas fisik gambar tanda tangan tidak tersedia di storage server.');
+            sigma_render_404('Berkas fisik gambar tanda tangan tidak tersedia di storage server.');
         }
 
         // Streaming respon gambar PNG dengan header proteksi
