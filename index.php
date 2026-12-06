@@ -186,7 +186,7 @@ $segments  = explode('/', $path);
 
 define('BASE_URL', $base === '' ? '' : '/' . $base);
 
-$noIdActions = ['create', 'store', 'login', 'logout', 'register', 'import', 'template', 'captcha', 'guide', 'verifikasi'];
+$noIdActions = ['create', 'store', 'login', 'logout', 'register', 'captcha', 'guide', 'verifikasi'];
 
 // Routing alias & default controller
 $rawPage = strtolower($segments[0] ?? '');
@@ -370,13 +370,11 @@ if (!class_exists($controllerName)) {
 // Pengecualian metode ganda (GET + POST):
 //  - Auth::login      → menampilkan form (GET) & memproses kredensial (POST)
 //  - Auth::register   → menampilkan form registrasi (GET) & memproses pendaftaran (POST)
-//  - Civitas::import  → menampilkan form/pratinjau CSV (GET) & memproses pratinjau/commit CSV (POST)
 //  - Documents::sign  → menampilkan halaman penandatanganan (GET) & menyimpan tanda tangan (POST)
-$isAuthAction    = ($controllerName === 'Auth' && in_array($action, ['login', 'register'], true));
-$isCivitasImport = ($controllerName === 'Civitas' && $action === 'import');
-$isDocSign       = ($controllerName === 'Documents' && $action === 'sign');
+$isAuthAction = ($controllerName === 'Auth' && in_array($action, ['login', 'register'], true));
+$isDocSign    = ($controllerName === 'Documents' && $action === 'sign');
 
-if ($isAuthAction || $isCivitasImport || $isDocSign) {
+if ($isAuthAction || $isDocSign) {
     if (!in_array($method, ['GET', 'POST'], true)) {
         sigma_render_404('Metode permintaan HTTP tidak diizinkan untuk aksi ini.');
     }

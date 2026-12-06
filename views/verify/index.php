@@ -518,13 +518,17 @@ require_once __DIR__ . '/../layout/header.php';
                                     }
                                 }
 
+                                $isCancelledSigner = ($isDocRejected && !in_array($signerStatus, ['signed', 'declined'], true));
+
                                 $stepCircleStyle = 'background: #f1f0f7; color: var(--text-muted); border: 1px solid var(--border-strong);';
                                 if ($signerStatus === 'signed') {
                                     $stepCircleStyle = 'background: var(--sigma-success-bg); color: var(--sigma-success-text); border: 1px solid #a7dfc0;';
-                                } elseif ($signerStatus === 'pending') {
-                                    $stepCircleStyle = 'background: var(--sigma-purple-700); color: #ffffff;';
                                 } elseif ($signerStatus === 'declined') {
                                     $stepCircleStyle = 'background: var(--sigma-danger-bg); color: var(--sigma-danger-text);';
+                                } elseif ($isCancelledSigner) {
+                                    $stepCircleStyle = 'background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1;';
+                                } elseif ($signerStatus === 'pending') {
+                                    $stepCircleStyle = 'background: var(--sigma-purple-700); color: #ffffff;';
                                 }
                             ?>
                                 <div class="chain-item <?= $isCurrentVerified ? 'current-verified' : '' ?>">
@@ -569,10 +573,12 @@ require_once __DIR__ . '/../layout/header.php';
                                                     <i class="bi bi-check-circle"></i> Sudah TTD
                                                 </span>
                                             <?php endif; ?>
-                                        <?php elseif ($signerStatus === 'pending'): ?>
-                                            <span class="badge-sigma badge-sigma-warning">Giliran Aktif</span>
                                         <?php elseif ($signerStatus === 'declined'): ?>
                                             <span class="badge-sigma badge-sigma-danger">Menolak</span>
+                                        <?php elseif ($isCancelledSigner): ?>
+                                            <span class="badge-sigma badge-sigma-neutral"><i class="bi bi-dash-circle"></i> Dibatalkan</span>
+                                        <?php elseif ($signerStatus === 'pending'): ?>
+                                            <span class="badge-sigma badge-sigma-warning">Giliran Aktif</span>
                                         <?php else: ?>
                                             <span class="badge-sigma badge-sigma-neutral">Menunggu</span>
                                         <?php endif; ?>

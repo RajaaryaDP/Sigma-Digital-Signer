@@ -124,16 +124,12 @@ class DocumentsModel
 
     /**
      * Hitung jumlah dokumen per status untuk seorang user.
-     * Digunakan untuk stat cards di dashboard user.
+     * Memanggil Stored Function PostgreSQL `fn_document_status_counts` (ADR-11).
+     * Digunakan untuk stat cards & badge tab di dashboard user.
      */
     public function countByStatusForUser(string $userId): array
     {
-        $stmt = $this->db->prepare(
-            "SELECT status, COUNT(*) AS total
-             FROM documents
-             WHERE uploader_id = ? AND deleted_at IS NULL
-             GROUP BY status"
-        );
+        $stmt = $this->db->prepare("SELECT status, total FROM fn_document_status_counts(?)");
         $stmt->execute([$userId]);
         $rows = $stmt->fetchAll();
 
@@ -150,15 +146,11 @@ class DocumentsModel
 
     /**
      * Hitung jumlah dokumen per status (semua dokumen, untuk admin).
+     * Memanggil Stored Function PostgreSQL `fn_document_status_counts(NULL)` (ADR-11).
      */
     public function countByStatusAll(): array
     {
-        $stmt = $this->db->prepare(
-            "SELECT status, COUNT(*) AS total
-             FROM documents
-             WHERE deleted_at IS NULL
-             GROUP BY status"
-        );
+        $stmt = $this->db->prepare("SELECT status, total FROM fn_document_status_counts(NULL::CHAR(36))");
         $stmt->execute();
         $rows = $stmt->fetchAll();
 
@@ -855,67 +847,59 @@ class DocumentsModel
 
     /**
      * Membatalkan dokumen yang sedang berada pada tahap penandatanganan ('approved' / 'signing')
-     * oleh Administrator dengan alasan resmi (jaring pengaman BUG-30 bila penandatangan berhalangan tetap).
+     * oleh Administrator melalui Stored Procedure PostgreSQL `sp_cancel_signing_document` (BUG-30 & ADR-11).
      *
-     * - Mengunci baris `documents` terlebih dahulu (FOR NO KEY UPDATE) agar urutan kunci identik
-     *   dengan `SignaturesModel::signDocument()` dan `declineDocument()` (anti-deadlock SE-01).
-     * - Tidak menimpa `reviewed_by` / `reviewed_at` agar riwayat persetujuan review Admin sebelumnya tetap utuh.
-     * - Tidak mengubah `document_signers.status` menjadi 'declined' agar jejak siapa yang sudah/belum menandatangani tetap faktual.
+     * Seluruh proses (validasi Admin aktif, penguncian baris `documents` FOR NO KEY UPDATE anti-deadlock SE-01,
+     * pembaruan status ke 'rejected' tanpa menimpa reviewed_by/reviewed_at, serta pencatatan `audit_logs`
+     * `document.cancel`) dijalankan secara atomik di dalam satu prosedur basis data.
      *
      * @return array{previous_status: string, current_step: int}
      */
-    public function cancelSigningDocument(string $documentId, string $cancelReason): array
-    {
+    public function cancelSigningDocument(
+        string $documentId,
+        string $adminId,
+        string $cancelReason,
+        ?string $ipAddress = null,
+        ?string $userAgent = null
+    ): array {
         $cleanId     = trim(str_replace("\0", '', mb_scrub($documentId, 'UTF-8')));
+        $cleanAdmin  = trim(str_replace("\0", '', mb_scrub($adminId, 'UTF-8')));
         $cleanReason = mb_substr(trim(str_replace("\0", '', mb_scrub($cancelReason, 'UTF-8'))), 0, 2000);
+        $cleanIp     = $ipAddress !== null ? mb_substr(trim(str_replace("\0", '', mb_scrub($ipAddress, 'UTF-8'))), 0, 45) : null;
+        $cleanUa     = $userAgent !== null ? trim(str_replace("\0", '', mb_scrub($userAgent, 'UTF-8'))) : null;
 
-        if ($cleanId === '' || $cleanReason === '') {
+        if ($cleanId === '' || $cleanAdmin === '' || $cleanReason === '') {
             throw new \RuntimeException('Parameter pembatalan dokumen tidak valid.');
         }
 
-        $ownTx = !$this->db->inTransaction();
-        if ($ownTx) {
-            $this->db->beginTransaction();
-        }
+        $auditId = Uuid::uuid4()->toString();
 
         try {
-            $stmtLock = $this->db->prepare(
-                "SELECT id, status, current_step
-                 FROM documents
-                 WHERE id = ? AND status IN ('approved', 'signing') AND deleted_at IS NULL
-                 FOR NO KEY UPDATE"
+            $stmt = $this->db->prepare(
+                "CALL sp_cancel_signing_document(?, ?, ?, ?, ?, ?, NULL, NULL)"
             );
-            $stmtLock->execute([$cleanId]);
-            $docRow = $stmtLock->fetch();
-
-            if (!$docRow) {
-                throw new \RuntimeException('Dokumen tidak ditemukan atau sudah tidak berada pada tahap penandatanganan.');
-            }
-
-            $stmtCancel = $this->db->prepare(
-                "UPDATE documents
-                 SET status = 'rejected',
-                     rejection_reason = ?,
-                     updated_at = NOW()
-                 WHERE id = ? AND status IN ('approved', 'signing') AND deleted_at IS NULL"
-            );
-            $stmtCancel->execute([$cleanReason, $cleanId]);
-
-            if ($stmtCancel->rowCount() === 0) {
-                throw new \RuntimeException('Gagal membatalkan proses penandatanganan dokumen.');
-            }
-
-            if ($ownTx) {
-                $this->db->commit();
-            }
+            $stmt->execute([
+                $cleanId,
+                $cleanAdmin,
+                $cleanReason,
+                $auditId,
+                $cleanIp !== '' ? $cleanIp : null,
+                $cleanUa !== '' ? $cleanUa : null,
+            ]);
+            $outRow = $stmt->fetch();
 
             return [
-                'previous_status' => (string) $docRow['status'],
-                'current_step'    => (int) ($docRow['current_step'] ?? 1),
+                'previous_status' => (string) ($outRow['p_prev_status'] ?? 'signing'),
+                'current_step'    => (int) ($outRow['p_current_step'] ?? 1),
             ];
-        } catch (\Throwable $e) {
-            if ($ownTx && $this->db->inTransaction()) {
-                $this->db->rollBack();
+        } catch (\PDOException $e) {
+            if ($e->getCode() === 'P0001') {
+                // Ekstrak pesan bisnis bersih dari RAISE EXCEPTION PostgreSQL tanpa membocorkan konteks internal
+                $rawMsg = (string) ($e->errorInfo[2] ?? $e->getMessage());
+                $rawMsg = preg_replace('/^ERROR:\s*/i', '', $rawMsg) ?? $rawMsg;
+                $lines  = preg_split('/\r?\n/', trim($rawMsg));
+                $clean  = trim((string) ($lines[0] ?? 'Gagal membatalkan proses penandatanganan dokumen.'));
+                throw new \RuntimeException($clean !== '' ? $clean : 'Gagal membatalkan proses penandatanganan dokumen.');
             }
             throw $e;
         }

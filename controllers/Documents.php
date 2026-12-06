@@ -894,17 +894,10 @@ class Documents
         }
 
         try {
-            $cancelMeta = $this->model->cancelSigningDocument($id, $cancelReason);
-
-            $this->auditModel->log($this->userId, 'document.cancel', [
-                'document_id' => $id,
-                'title'       => $doc['title'],
-                'admin_id'    => $this->userId,
-                'reason'      => $cancelReason,
-                'status_from' => $cancelMeta['previous_status'],
-                'status_to'   => 'rejected',
-                'at_step'     => $cancelMeta['current_step'],
-            ], $id);
+            // Memanggil Stored Procedure `sp_cancel_signing_document` (update status + insert audit_logs atomik — ADR-11)
+            $ipAddress = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : null;
+            $userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : null;
+            $this->model->cancelSigningDocument($id, $this->userId, $cancelReason, $ipAddress, $userAgent);
 
             $_SESSION['flash'] = [
                 'type'    => 'success',

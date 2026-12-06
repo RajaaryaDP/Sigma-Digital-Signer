@@ -628,26 +628,5 @@ class DepartmentsModel
             throw $e;
         }
     }
-
-    /**
-     * Cari jurusan aktif berdasarkan nama atau kode (untuk pencocokan import CSV / fallback teks)
-     */
-    public function findDepartmentByText(?string $text): ?array
-    {
-        $clean = trim((string) $text);
-        if ($clean === '') {
-            return null;
-        }
-
-        $stmt = $this->db->prepare(
-            "SELECT * FROM departments
-             WHERE deleted_at IS NULL
-               AND (LOWER(name) = LOWER(?) OR (code IS NOT NULL AND LOWER(code) = LOWER(?)))
-             LIMIT 1"
-        );
-        $stmt->execute([$clean, $clean]);
-        $row = $stmt->fetch();
-        return $row ?: null;
-    }
 }
 

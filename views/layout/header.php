@@ -42,7 +42,6 @@ $breadcrumbMap = [
     'civitas' => match ($currentAction) {
         'create' => 'Tambah Data Civitas',
         'edit'   => 'Ubah Data Civitas',
-        'import' => 'Impor CSV Civitas',
         default  => 'Master Data Civitas',
     },
     'departments' => match ($currentAction) {

@@ -74,14 +74,29 @@ function sigma_provision_postgres_role_and_db(
 
     $dbAdminConn->exec("
         DO \$\$
+        DECLARE
+            r RECORD;
         BEGIN
-            IF EXISTS (
-                SELECT 1 FROM pg_proc p
+            FOR r IN
+                SELECT p.prokind,
+                       pg_get_function_identity_arguments(p.oid) AS args,
+                       p.proname
+                FROM pg_proc p
                 JOIN pg_namespace n ON p.pronamespace = n.oid
-                WHERE n.nspname = 'public' AND p.proname = 'update_timestamp_trigger'
-            ) THEN
-                ALTER FUNCTION public.update_timestamp_trigger() OWNER TO {$quotedUser};
-            END IF;
+                WHERE n.nspname = 'public'
+                  AND p.proname IN (
+                      'update_timestamp_trigger',
+                      'fn_count_active_signing_assignments',
+                      'fn_document_status_counts',
+                      'sp_cancel_signing_document'
+                  )
+            LOOP
+                IF r.prokind = 'p' THEN
+                    EXECUTE format('ALTER PROCEDURE public.%I(%s) OWNER TO {$quotedUser}', r.proname, r.args);
+                ELSE
+                    EXECUTE format('ALTER FUNCTION public.%I(%s) OWNER TO {$quotedUser}', r.proname, r.args);
+                END IF;
+            END LOOP;
         END
         \$\$;
     ");

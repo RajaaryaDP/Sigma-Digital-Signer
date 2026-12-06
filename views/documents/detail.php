@@ -268,7 +268,10 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                     <tbody>
                         <?php foreach ($signers as $s): ?>
                             <?php
-                                $sBadge = $signerBadges[$s['status']] ?? ['class' => 'badge-sigma-neutral', 'label' => ucfirst((string)$s['status']), 'icon' => 'bi-circle'];
+                                $isCancelledSigner = ($doc['status'] === 'rejected' && !in_array($s['status'], ['signed', 'declined'], true));
+                                $sBadge = $isCancelledSigner
+                                    ? ['class' => 'badge-sigma-neutral', 'label' => 'Dibatalkan', 'icon' => 'bi-dash-circle']
+                                    : ($signerBadges[$s['status']] ?? ['class' => 'badge-sigma-neutral', 'label' => ucfirst((string)$s['status']), 'icon' => 'bi-circle']);
                                 $isCurrentStep = ($doc['status'] === 'signing' && (int)$s['step_order'] === (int)$doc['current_step']);
                             ?>
                             <tr <?= $isCurrentStep ? 'style="background-color: #fffbeb;"' : '' ?>>
@@ -656,6 +659,11 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                                             $boxBg     = 'rgba(254, 226, 226, 0.85)';
                                             $badgeStyle = 'background: #b22929; color: #fff;';
                                             $statusTxt = 'Menolak TTD';
+                                        } elseif ($doc['status'] === 'rejected') {
+                                            $boxBorder = '1.5px dashed #94a3b8';
+                                            $boxBg     = 'rgba(241, 245, 249, 0.85)';
+                                            $badgeStyle = 'background: #64748b; color: #fff;';
+                                            $statusTxt = 'Dibatalkan';
                                         } elseif ($isCurrentTurnSlot) {
                                             $boxBorder = '2px dashed #78629e';
                                             $boxBg     = 'rgba(248, 245, 252, 0.90)';
@@ -986,11 +994,23 @@ $isCanSignNow = (!$isAdmin && $mySigner && $doc['status'] === 'signing' && $mySi
                         <?php foreach ($auditLog as $log): ?>
                             <?php
                                 $details = !empty($log['details']) ? json_decode($log['details'], true) : [];
-                                $actionConfig = $actionMap[$log['action']] ?? [
-                                    'label' => ucwords(str_replace(['document.', 'civitas.', '.'], ['', '', ' '], (string)$log['action'])),
-                                    'tone'  => 'purple',
-                                    'icon'  => 'bi-circle-fill'
-                                ];
+                                $isSingleSubmit = ($log['action'] === 'document.submit') && (
+                                    ($doc['signature_type'] ?? '') === 'single'
+                                    || (($details['status_to'] ?? '') === 'signing')
+                                );
+                                if ($isSingleSubmit) {
+                                    $actionConfig = [
+                                        'label' => 'Slot Dikunci & Siap Ditandatangani',
+                                        'tone'  => 'purple',
+                                        'icon'  => 'bi-pen',
+                                    ];
+                                } else {
+                                    $actionConfig = $actionMap[$log['action']] ?? [
+                                        'label' => ucwords(str_replace(['document.', 'civitas.', '.'], ['', '', ' '], (string)$log['action'])),
+                                        'tone'  => 'purple',
+                                        'icon'  => 'bi-circle-fill'
+                                    ];
+                                }
                                 $dotStyle = 'background: ' . ($toneDotColors[$actionConfig['tone']] ?? 'var(--sigma-purple-600)') . ';';
                             ?>
                             <div class="sigma-audit-item">

@@ -1448,9 +1448,11 @@ document.addEventListener('DOMContentLoaded', function () {
         showSlotPreview(null);
     });
 
-    // ── Inisialisasi pratinjau awal ──
-    if (selectedTemplateId && hasTemplate) {
+    // ── Inisialisasi pratinjau awal (hanya muat template default jika tab aktif adalah 'template') ──
+    if (inputMethod && inputMethod.value === 'template' && selectedTemplateId && hasTemplate) {
         showSlotPreview('<?= BASE_URL ?>/user-signatures/' + selectedTemplateId + '/preview');
+    } else {
+        showSlotPreview(null);
     }
 
     // ── Buka Modal Konfirmasi (Trigger Ganda Bootstrap + JS) ──

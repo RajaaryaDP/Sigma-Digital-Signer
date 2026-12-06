@@ -479,3 +479,188 @@ DROP TRIGGER IF EXISTS trg_document_templates_updated_at ON document_templates;
 CREATE TRIGGER trg_document_templates_updated_at
 BEFORE UPDATE ON document_templates
 FOR EACH ROW EXECUTE FUNCTION update_timestamp_trigger();
+
+
+-- ============================================================
+-- 9. STORED FUNCTIONS & STORED PROCEDURES (LOGIKA BISNIS DB — ADR-11)
+--    Seluruh rutin berjalan dengan hak akses pemanggil (SECURITY INVOKER /
+--    default) milik role aplikasi non-superuser `sigma_app` (VULN-05).
+-- ============================================================
+
+-- 9a. Stored Function (Skalar): fn_count_active_signing_assignments
+--     Menghitung jumlah dokumen aktif (pending_review / approved / signing)
+--     di mana akun users tertaut pada civitas ini masih memegang tugas
+--     penandatanganan berstatus 'pending' atau 'waiting' (Guard BUG-30).
+--     Dokumen berstatus 'draft' sengaja tidak dihitung karena belum diajukan.
+CREATE OR REPLACE FUNCTION fn_count_active_signing_assignments(
+    p_civitas_id CHAR(36)
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    v_count INTEGER := 0;
+BEGIN
+    IF p_civitas_id IS NULL OR BTRIM(p_civitas_id) = '' THEN
+        RETURN 0;
+    END IF;
+
+    SELECT COUNT(*)::INTEGER
+    INTO v_count
+    FROM documents d
+    WHERE d.deleted_at IS NULL
+      AND d.status IN ('pending_review', 'approved', 'signing')
+      AND EXISTS (
+          SELECT 1
+          FROM document_signers ds
+          INNER JOIN users u
+              ON u.id = ds.user_id
+             AND u.deleted_at IS NULL
+          WHERE ds.document_id = d.id
+            AND ds.deleted_at IS NULL
+            AND ds.status IN ('pending', 'waiting')
+            AND u.civitas_id = p_civitas_id
+      );
+
+    RETURN COALESCE(v_count, 0);
+END;
+$$;
+
+-- 9b. Stored Function (Table-Valued): fn_document_status_counts
+--     Mengembalikan ringkasan jumlah dokumen aktif per status untuk
+--     Stat Card & Badge Tab Dashboard Admin (p_uploader_id = NULL) maupun
+--     Dashboard Pengguna (p_uploader_id = UUID user).
+CREATE OR REPLACE FUNCTION fn_document_status_counts(
+    p_uploader_id CHAR(36) DEFAULT NULL
+)
+RETURNS TABLE (
+    status VARCHAR(50),
+    total  BIGINT
+)
+LANGUAGE plpgsql
+STABLE
+AS $$
+BEGIN
+    IF p_uploader_id IS NULL OR BTRIM(p_uploader_id) = '' THEN
+        RETURN QUERY
+        SELECT d.status, COUNT(*)::BIGINT AS total
+        FROM documents d
+        WHERE d.deleted_at IS NULL
+        GROUP BY d.status;
+    ELSE
+        RETURN QUERY
+        SELECT d.status, COUNT(*)::BIGINT AS total
+        FROM documents d
+        WHERE d.uploader_id = p_uploader_id
+          AND d.deleted_at IS NULL
+        GROUP BY d.status;
+    END IF;
+END;
+$$;
+
+-- 9c. Stored Procedure (Mutasi Atomik): sp_cancel_signing_document
+--     Membatalkan dokumen yang sedang berada pada tahap penandatanganan
+--     ('approved' / 'signing') oleh Administrator secara atomik:
+--       1. Memvalidasi parameter & keaktifan akun Administrator.
+--       2. Mengunci baris `documents` (FOR NO KEY UPDATE, anti-deadlock SE-01).
+--       3. Mengubah status menjadi 'rejected' tanpa menimpa reviewed_by/reviewed_at
+--          maupun memalsukan document_signers.status (BUG-30).
+--       4. Mencatat jejak audit 'document.cancel' ke `audit_logs` dalam transaksi yang sama.
+CREATE OR REPLACE PROCEDURE sp_cancel_signing_document(
+    p_document_id         CHAR(36),
+    p_admin_id            CHAR(36),
+    p_reason              TEXT,
+    p_audit_id            CHAR(36),
+    p_ip_address          VARCHAR(45) DEFAULT NULL,
+    p_user_agent          TEXT DEFAULT NULL,
+    INOUT p_prev_status   VARCHAR(50) DEFAULT NULL,
+    INOUT p_current_step  INTEGER DEFAULT NULL
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_reason      TEXT;
+    v_doc_title   VARCHAR(500);
+    v_prev_status VARCHAR(50);
+    v_cur_step    INTEGER;
+    v_is_admin    BOOLEAN := FALSE;
+BEGIN
+    v_reason := LEFT(BTRIM(COALESCE(p_reason, '')), 2000);
+
+    IF p_document_id IS NULL OR BTRIM(p_document_id) = ''
+       OR p_admin_id IS NULL OR BTRIM(p_admin_id) = ''
+       OR p_audit_id IS NULL OR BTRIM(p_audit_id) = '' THEN
+        RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'Parameter pembatalan dokumen tidak valid.';
+    END IF;
+
+    IF CHAR_LENGTH(v_reason) < 10 THEN
+        RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'Alasan pembatalan proses penandatanganan wajib diisi minimal 10 karakter.';
+    END IF;
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM users u
+        WHERE u.id = p_admin_id
+          AND u.role = 'admin'
+          AND u.deleted_at IS NULL
+    ) INTO v_is_admin;
+
+    IF NOT v_is_admin THEN
+        RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'Hanya Administrator aktif yang berwenang membatalkan proses penandatanganan.';
+    END IF;
+
+    -- Kunci baris dokumen lebih dulu (urutan kunci identik signDocument & declineDocument)
+    SELECT d.title, d.status, d.current_step
+    INTO v_doc_title, v_prev_status, v_cur_step
+    FROM documents d
+    WHERE d.id = p_document_id
+      AND d.status IN ('approved', 'signing')
+      AND d.deleted_at IS NULL
+    FOR NO KEY UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'Dokumen tidak ditemukan atau sudah tidak berada pada tahap penandatanganan.';
+    END IF;
+
+    UPDATE documents
+    SET status = 'rejected',
+        rejection_reason = v_reason,
+        updated_at = NOW()
+    WHERE id = p_document_id
+      AND status IN ('approved', 'signing')
+      AND deleted_at IS NULL;
+
+    INSERT INTO audit_logs (
+        id, user_id, document_id, action, details, ip_address, user_agent, created_at
+    ) VALUES (
+        p_audit_id,
+        p_admin_id,
+        p_document_id,
+        'document.cancel',
+        jsonb_build_object(
+            'document_id', BTRIM(p_document_id),
+            'title',       v_doc_title,
+            'admin_id',    BTRIM(p_admin_id),
+            'reason',      v_reason,
+            'status_from', v_prev_status,
+            'status_to',   'rejected',
+            'at_step',     COALESCE(v_cur_step, 1)
+        ),
+        NULLIF(LEFT(BTRIM(COALESCE(p_ip_address, '')), 45), ''),
+        NULLIF(BTRIM(COALESCE(p_user_agent, '')), ''),
+        NOW()
+    );
+
+    p_prev_status  := v_prev_status;
+    p_current_step := COALESCE(v_cur_step, 1);
+END;
+$$;

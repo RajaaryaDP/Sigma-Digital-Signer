@@ -12,14 +12,6 @@ require_once __DIR__ . '/../layout/header.php';
         <p class="small mb-0" style="color: var(--text-muted);">Data Dosen, Mahasiswa, dan Tendik.</p>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
-        <a href="<?= BASE_URL ?>/civitas/template" class="btn-sigma-outline text-decoration-none" title="Unduh template resmi CSV">
-            <i class="bi bi-file-earmark-arrow-down"></i>
-            <span>Template CSV</span>
-        </a>
-        <a href="<?= BASE_URL ?>/civitas/import" class="btn-sigma-purple text-decoration-none">
-            <i class="bi bi-file-earmark-spreadsheet"></i>
-            <span>Import CSV Massal</span>
-        </a>
         <a href="<?= BASE_URL ?>/civitas/create" class="btn-sigma-navy text-decoration-none">
             <i class="bi bi-person-plus-fill"></i>
             <span>Tambah Data Civitas</span>
