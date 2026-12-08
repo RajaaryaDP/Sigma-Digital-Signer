@@ -664,3 +664,262 @@ BEGIN
     p_current_step := COALESCE(v_cur_step, 1);
 END;
 $$;
+
+-- ============================================================
+-- 10. DML SEED DATA CIVITAS ASLI JURUSAN TIK PNJ
+--     1 Jurusan TIK, 4 Prodi (TI/TMD/TMJ/RKS), 38 Dosen (+ relasi Prodi
+--     & akun users role='user'), dan 6 Administrator (role='admin',
+--     civitas_id=NULL tanpa NIP). Password default seluruh akun: password.
+--     Idempoten — aman dijalankan berulang via composer migrate / pgAdmin.
+-- ============================================================
+
+-- 1. Pastikan Master Jurusan TIK & 4 Program Studi tersedia
+INSERT INTO departments (id, code, name)
+SELECT gen_random_uuid()::text, 'TIK', 'Teknik Informatika dan Komputer'
+WHERE NOT EXISTS (
+    SELECT 1 FROM departments
+    WHERE deleted_at IS NULL
+      AND (LOWER(code) = 'tik' OR LOWER(name) = LOWER('Teknik Informatika dan Komputer'))
+);
+
+INSERT INTO study_programs (id, department_id, code, degree, name)
+SELECT gen_random_uuid()::text, d.id, 'TI', 'D4', 'Teknik Informatika'
+FROM departments d
+WHERE d.deleted_at IS NULL AND LOWER(d.code) = 'tik'
+  AND NOT EXISTS (
+      SELECT 1 FROM study_programs sp
+      WHERE sp.deleted_at IS NULL
+        AND (LOWER(sp.code) = LOWER('TI') OR (sp.department_id = d.id AND LOWER(sp.name) = LOWER('Teknik Informatika')))
+  );
+INSERT INTO study_programs (id, department_id, code, degree, name)
+SELECT gen_random_uuid()::text, d.id, 'TMD', 'D4', 'Teknik Multimedia dan Digital'
+FROM departments d
+WHERE d.deleted_at IS NULL AND LOWER(d.code) = 'tik'
+  AND NOT EXISTS (
+      SELECT 1 FROM study_programs sp
+      WHERE sp.deleted_at IS NULL
+        AND (LOWER(sp.code) = LOWER('TMD') OR (sp.department_id = d.id AND LOWER(sp.name) = LOWER('Teknik Multimedia dan Digital')))
+  );
+INSERT INTO study_programs (id, department_id, code, degree, name)
+SELECT gen_random_uuid()::text, d.id, 'TMJ', 'D4', 'Teknik Multimedia dan Jaringan'
+FROM departments d
+WHERE d.deleted_at IS NULL AND LOWER(d.code) = 'tik'
+  AND NOT EXISTS (
+      SELECT 1 FROM study_programs sp
+      WHERE sp.deleted_at IS NULL
+        AND (LOWER(sp.code) = LOWER('TMJ') OR (sp.department_id = d.id AND LOWER(sp.name) = LOWER('Teknik Multimedia dan Jaringan')))
+  );
+INSERT INTO study_programs (id, department_id, code, degree, name)
+SELECT gen_random_uuid()::text, d.id, 'RKS', 'D4', 'Rekayasa Keamanan Siber'
+FROM departments d
+WHERE d.deleted_at IS NULL AND LOWER(d.code) = 'tik'
+  AND NOT EXISTS (
+      SELECT 1 FROM study_programs sp
+      WHERE sp.deleted_at IS NULL
+        AND (LOWER(sp.code) = LOWER('RKS') OR (sp.department_id = d.id AND LOWER(sp.name) = LOWER('Rekayasa Keamanan Siber')))
+  );
+
+-- 2. Insert 38 Data Dosen Asli TIK ke tabel `civitas`
+WITH dosen_seed(identifier, name, position, email) AS (
+    VALUES
+        ('198410232014041001', 'Dr. Hata Maulana, S.Si., M.T.', 'Kajur dan Dosen', 'hata.maulana@pnj.ac.id'),
+        ('198010272023212008', 'Euis Oktavianti, S.Si., M.T.I.', 'Dosen', 'euis.oktavianti@pnj.ac.id'),
+        ('198411292020121002', 'Bambang Warsuta, S.Kom., M.T.I.', 'Dosen', 'bambang.warsuta@pnj.ac.id'),
+        ('198605222023212032', 'Susana Dwi Yulianti, M.Kom.', 'Dosen', 'susana.dwi.yulianti@pnj.ac.id'),
+        ('198701072022032004', 'Mira Rosalina, S.Pd., M.T.', 'Dosen', 'mira.rosalina@pnj.ac.id'),
+        ('199408202022031009', 'Iik Muhamad Malik Matin, S.Kom., M.T.', 'Dosen', 'iik.muhamad.malik.matin@pnj.ac.id'),
+        ('199201302019032018', 'Rizki Elisa Nalawati, S.T., M.T.', 'Dosen', 'rizki.elisa.nalawati@pnj.ac.id'),
+        ('197509152003122003', 'Maria Agustin, S.Kom., M.Kom.', 'Dosen', 'maria.agustin@pnj.ac.id'),
+        ('197908032003122003', 'Dr. Anita Hidayati, S.Kom., M.Kom.', 'Dosen', 'anita.hidayati@pnj.ac.id'),
+        ('198111162005012004', 'Dr. Dewi Yanti Liliana, S.Kom., M.Kom.', 'Dosen', 'dewi.yanti.liliana@pnj.ac.id'),
+        ('197904282005012002', 'Mera Kartika Delimayanti, S.Si., M.T., Ph.D', 'Dosen', 'mera.kartika.delimayanti@pnj.ac.id'),
+        ('198502272015042001', 'Risna Sari, S.Kom., M.T.I.', 'Dosen', 'risna.sari@pnj.ac.id'),
+        ('198606072019031011', 'Anggi Mardiyono, S.Kom., M.Kom.', 'Dosen', 'anggi.mardiyono@pnj.ac.id'),
+        ('198410282019031005', 'Asep Taufik Muharram, S.Kom., M.Kom.', 'Dosen', 'asep.taufik.muharram@pnj.ac.id'),
+        ('198807122018032001', 'Iklima Ermis Ismail, S.Kom., M.Kom.', 'Dosen', 'iklima.ermis.ismail@pnj.ac.id'),
+        ('198709122022032005', 'Ayres Pradiptyas, S.S.T., M.M.', 'Dosen', 'ayres.pradiptyas@pnj.ac.id'),
+        ('199209092025061007', 'Dr. Mauli Denil, M.Hum.', 'Dosen', 'mauli.denil@pnj.ac.id'),
+        ('198909092025061002', 'Fajar Septian, M.Kom.', 'Dosen', 'fajar.septian@pnj.ac.id'),
+        ('199708172025061006', 'Chairul Fikri, M.Kom', 'Dosen', 'chairul.fikri@pnj.ac.id'),
+        ('197910062003122001', 'Dr. Prihatin Oktivasari, S.Si., M.Si', 'Dosen', 'prihatin.oktivasari@pnj.ac.id'),
+        ('198112012015041001', 'Defiana Arnaldy, S.Tp., M.Si.', 'Dosen', 'defiana.arnaldy@pnj.ac.id'),
+        ('198910112018032002', 'Ayu Rosyida Zain, S.ST., M.T.', 'Dosen', 'ayu.rosyida.zain@pnj.ac.id'),
+        ('198703132019031012', 'Dr. Indra Hermawan, S.Kom., M.Kom.', 'Dosen', 'indra.hermawan@pnj.ac.id'),
+        ('199109262019031012', 'Asep Kurniawan, S.Pd., M.Kom.', 'Dosen', 'asep.kurniawan@pnj.ac.id'),
+        ('198501292010121003', 'Ariawan Andi Suhandana, S.Kom., M.T.I.', 'Dosen', 'ariawan.andi.suhandana@pnj.ac.id'),
+        ('198211282024211009', 'Chandra Wirawan, S.Kom, M.Kom.', 'Dosen', 'chandra.wirawan@pnj.ac.id'),
+        ('199106202025062002', 'Dwi Ermawati, MT.', 'Dosen', 'dwi.ermawati@pnj.ac.id'),
+        ('199206052022032008', 'Ratna Widya Iswara, S.Pd., M.Pd.', 'Dosen', 'ratna.widya.iswara@pnj.ac.id'),
+        ('199403102022032016', 'Dinda Kadarwati, M.Pd.', 'Dosen', 'dinda.kadarwati@pnj.ac.id'),
+        ('197605302008121002', 'Iwan Sonjaya, S.T., M.T.', 'Dosen', 'iwan.sonjaya@pnj.ac.id'),
+        ('199303022019032022', 'Noorlela Marcheta, S.Kom., M.Kom.', 'Dosen', 'noorlela.marcheta@pnj.ac.id'),
+        ('199007252020122012', 'Ade Rahma Yuly, S.Kom., M.Ds.', 'Dosen', 'ade.rahma.yuly@pnj.ac.id'),
+        ('199110042019032024', 'Malisa Huzaifa, S.Kom., M.T.', 'Dosen', 'malisa.huzaifa@pnj.ac.id'),
+        ('197011061998021001', 'Yoyok Sabar Waluyo, S.S., M.Hum.', 'Dosen', 'yoyok.sabar.waluyo@pnj.ac.id'),
+        ('198905102022032006', 'Fitria Nugrahani, S.Pd., M.Si.', 'Dosen', 'fitria.nugrahani@pnj.ac.id'),
+        ('199302012022032010', 'Sinantya Feranti Anindya, S.T., M.T.', 'Dosen', 'sinantya.feranti.anindya@pnj.ac.id'),
+        ('9202017012019840513', 'Fachroni Arbi Murad, S.Kom., M.Kom.', 'Dosen', 'fachroni.arbi.murad@pnj.ac.id'),
+        ('199108142025061008', 'Andika Riyadi Jasril, S.Pd., M.Pd.T.', 'Dosen', 'andika.riyadi.jasril@pnj.ac.id')
+)
+INSERT INTO civitas (id, department_id, identifier, name, type, department, position, email)
+SELECT gen_random_uuid()::text, d.id, s.identifier, s.name, 'dosen', d.name, s.position, s.email
+FROM dosen_seed s
+JOIN departments d ON d.deleted_at IS NULL AND LOWER(d.code) = 'tik'
+WHERE NOT EXISTS (
+    SELECT 1 FROM civitas c
+    WHERE c.deleted_at IS NULL
+      AND (LOWER(c.identifier) = LOWER(s.identifier) OR LOWER(c.email) = LOWER(s.email))
+);
+
+-- 3. Tautkan 73 Relasi Dosen <-> Program Studi pada `civitas_study_programs`
+WITH dosen_prodi_seed(identifier, prodi_code) AS (
+    VALUES
+        ('198410232014041001', 'TI'),
+        ('198410232014041001', 'TMD'),
+        ('198410232014041001', 'TMJ'),
+        ('198410232014041001', 'RKS'),
+        ('198010272023212008', 'TI'),
+        ('198411292020121002', 'TI'),
+        ('198411292020121002', 'TMD'),
+        ('198605222023212032', 'TMJ'),
+        ('198605222023212032', 'RKS'),
+        ('198701072022032004', 'TMD'),
+        ('199408202022031009', 'TMJ'),
+        ('199408202022031009', 'RKS'),
+        ('199201302019032018', 'TI'),
+        ('197509152003122003', 'TI'),
+        ('197509152003122003', 'TMJ'),
+        ('197908032003122003', 'TI'),
+        ('197908032003122003', 'TMJ'),
+        ('198111162005012004', 'TI'),
+        ('198111162005012004', 'TMJ'),
+        ('197904282005012002', 'TI'),
+        ('198502272015042001', 'TI'),
+        ('198606072019031011', 'TI'),
+        ('198606072019031011', 'TMD'),
+        ('198606072019031011', 'TMJ'),
+        ('198410282019031005', 'TI'),
+        ('198807122018032001', 'TI'),
+        ('198807122018032001', 'TMD'),
+        ('198807122018032001', 'TMJ'),
+        ('198709122022032005', 'TI'),
+        ('198709122022032005', 'TMD'),
+        ('199209092025061007', 'TI'),
+        ('199209092025061007', 'TMD'),
+        ('198909092025061002', 'TI'),
+        ('198909092025061002', 'TMD'),
+        ('199708172025061006', 'TI'),
+        ('199708172025061006', 'TMJ'),
+        ('197910062003122001', 'TMJ'),
+        ('197910062003122001', 'RKS'),
+        ('198112012015041001', 'TI'),
+        ('198112012015041001', 'TMJ'),
+        ('198112012015041001', 'RKS'),
+        ('198910112018032002', 'TI'),
+        ('198910112018032002', 'TMJ'),
+        ('198910112018032002', 'RKS'),
+        ('198703132019031012', 'TMD'),
+        ('198703132019031012', 'TMJ'),
+        ('199109262019031012', 'TMJ'),
+        ('199109262019031012', 'RKS'),
+        ('198501292010121003', 'TI'),
+        ('198501292010121003', 'TMJ'),
+        ('198501292010121003', 'RKS'),
+        ('198211282024211009', 'TMJ'),
+        ('199106202025062002', 'TMJ'),
+        ('199206052022032008', 'TI'),
+        ('199206052022032008', 'TMD'),
+        ('199206052022032008', 'TMJ'),
+        ('199403102022032016', 'TMD'),
+        ('199403102022032016', 'TMJ'),
+        ('199403102022032016', 'RKS'),
+        ('197605302008121002', 'TI'),
+        ('197605302008121002', 'TMD'),
+        ('199303022019032022', 'TMD'),
+        ('199007252020122012', 'TMD'),
+        ('199110042019032024', 'TMD'),
+        ('197011061998021001', 'TMD'),
+        ('198905102022032006', 'TMD'),
+        ('198905102022032006', 'TMJ'),
+        ('199302012022032010', 'TMD'),
+        ('9202017012019840513', 'TI'),
+        ('9202017012019840513', 'TMJ'),
+        ('9202017012019840513', 'RKS'),
+        ('199108142025061008', 'TMJ'),
+        ('199108142025061008', 'RKS')
+)
+INSERT INTO civitas_study_programs (id, civitas_id, study_program_id)
+SELECT gen_random_uuid()::text, c.id, sp.id
+FROM dosen_prodi_seed dp
+JOIN civitas c ON LOWER(c.identifier) = LOWER(dp.identifier) AND c.deleted_at IS NULL
+JOIN study_programs sp ON LOWER(sp.code) = LOWER(dp.prodi_code) AND sp.deleted_at IS NULL
+ON CONFLICT (civitas_id, study_program_id) DO NOTHING;
+
+-- 4. Buat Akun Login `users` (role = 'user', password = 'password') untuk 38 Dosen
+WITH dosen_user_seed(identifier, name, email) AS (
+    VALUES
+        ('198410232014041001', 'Dr. Hata Maulana, S.Si., M.T.', 'hata.maulana@pnj.ac.id'),
+        ('198010272023212008', 'Euis Oktavianti, S.Si., M.T.I.', 'euis.oktavianti@pnj.ac.id'),
+        ('198411292020121002', 'Bambang Warsuta, S.Kom., M.T.I.', 'bambang.warsuta@pnj.ac.id'),
+        ('198605222023212032', 'Susana Dwi Yulianti, M.Kom.', 'susana.dwi.yulianti@pnj.ac.id'),
+        ('198701072022032004', 'Mira Rosalina, S.Pd., M.T.', 'mira.rosalina@pnj.ac.id'),
+        ('199408202022031009', 'Iik Muhamad Malik Matin, S.Kom., M.T.', 'iik.muhamad.malik.matin@pnj.ac.id'),
+        ('199201302019032018', 'Rizki Elisa Nalawati, S.T., M.T.', 'rizki.elisa.nalawati@pnj.ac.id'),
+        ('197509152003122003', 'Maria Agustin, S.Kom., M.Kom.', 'maria.agustin@pnj.ac.id'),
+        ('197908032003122003', 'Dr. Anita Hidayati, S.Kom., M.Kom.', 'anita.hidayati@pnj.ac.id'),
+        ('198111162005012004', 'Dr. Dewi Yanti Liliana, S.Kom., M.Kom.', 'dewi.yanti.liliana@pnj.ac.id'),
+        ('197904282005012002', 'Mera Kartika Delimayanti, S.Si., M.T., Ph.D', 'mera.kartika.delimayanti@pnj.ac.id'),
+        ('198502272015042001', 'Risna Sari, S.Kom., M.T.I.', 'risna.sari@pnj.ac.id'),
+        ('198606072019031011', 'Anggi Mardiyono, S.Kom., M.Kom.', 'anggi.mardiyono@pnj.ac.id'),
+        ('198410282019031005', 'Asep Taufik Muharram, S.Kom., M.Kom.', 'asep.taufik.muharram@pnj.ac.id'),
+        ('198807122018032001', 'Iklima Ermis Ismail, S.Kom., M.Kom.', 'iklima.ermis.ismail@pnj.ac.id'),
+        ('198709122022032005', 'Ayres Pradiptyas, S.S.T., M.M.', 'ayres.pradiptyas@pnj.ac.id'),
+        ('199209092025061007', 'Dr. Mauli Denil, M.Hum.', 'mauli.denil@pnj.ac.id'),
+        ('198909092025061002', 'Fajar Septian, M.Kom.', 'fajar.septian@pnj.ac.id'),
+        ('199708172025061006', 'Chairul Fikri, M.Kom', 'chairul.fikri@pnj.ac.id'),
+        ('197910062003122001', 'Dr. Prihatin Oktivasari, S.Si., M.Si', 'prihatin.oktivasari@pnj.ac.id'),
+        ('198112012015041001', 'Defiana Arnaldy, S.Tp., M.Si.', 'defiana.arnaldy@pnj.ac.id'),
+        ('198910112018032002', 'Ayu Rosyida Zain, S.ST., M.T.', 'ayu.rosyida.zain@pnj.ac.id'),
+        ('198703132019031012', 'Dr. Indra Hermawan, S.Kom., M.Kom.', 'indra.hermawan@pnj.ac.id'),
+        ('199109262019031012', 'Asep Kurniawan, S.Pd., M.Kom.', 'asep.kurniawan@pnj.ac.id'),
+        ('198501292010121003', 'Ariawan Andi Suhandana, S.Kom., M.T.I.', 'ariawan.andi.suhandana@pnj.ac.id'),
+        ('198211282024211009', 'Chandra Wirawan, S.Kom, M.Kom.', 'chandra.wirawan@pnj.ac.id'),
+        ('199106202025062002', 'Dwi Ermawati, MT.', 'dwi.ermawati@pnj.ac.id'),
+        ('199206052022032008', 'Ratna Widya Iswara, S.Pd., M.Pd.', 'ratna.widya.iswara@pnj.ac.id'),
+        ('199403102022032016', 'Dinda Kadarwati, M.Pd.', 'dinda.kadarwati@pnj.ac.id'),
+        ('197605302008121002', 'Iwan Sonjaya, S.T., M.T.', 'iwan.sonjaya@pnj.ac.id'),
+        ('199303022019032022', 'Noorlela Marcheta, S.Kom., M.Kom.', 'noorlela.marcheta@pnj.ac.id'),
+        ('199007252020122012', 'Ade Rahma Yuly, S.Kom., M.Ds.', 'ade.rahma.yuly@pnj.ac.id'),
+        ('199110042019032024', 'Malisa Huzaifa, S.Kom., M.T.', 'malisa.huzaifa@pnj.ac.id'),
+        ('197011061998021001', 'Yoyok Sabar Waluyo, S.S., M.Hum.', 'yoyok.sabar.waluyo@pnj.ac.id'),
+        ('198905102022032006', 'Fitria Nugrahani, S.Pd., M.Si.', 'fitria.nugrahani@pnj.ac.id'),
+        ('199302012022032010', 'Sinantya Feranti Anindya, S.T., M.T.', 'sinantya.feranti.anindya@pnj.ac.id'),
+        ('9202017012019840513', 'Fachroni Arbi Murad, S.Kom., M.Kom.', 'fachroni.arbi.murad@pnj.ac.id'),
+        ('199108142025061008', 'Andika Riyadi Jasril, S.Pd., M.Pd.T.', 'andika.riyadi.jasril@pnj.ac.id')
+)
+INSERT INTO users (id, civitas_id, name, email, password, role)
+SELECT gen_random_uuid()::text, c.id, s.name, s.email, '$2y$12$FBbHiny52k60v9yqx8g4zOR8U/oWp7M6TlIt0xnGawuWPplEFKuYG', 'user'
+FROM dosen_user_seed s
+JOIN civitas c ON LOWER(c.identifier) = LOWER(s.identifier) AND c.deleted_at IS NULL
+WHERE NOT EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.deleted_at IS NULL AND (LOWER(u.email) = LOWER(s.email) OR u.civitas_id = c.id)
+);
+
+-- 5. Buat Akun Login `users` untuk 6 Administrator (role = 'admin', civitas_id = NULL, password = 'password')
+WITH admin_seed(name, email) AS (
+    VALUES
+        ('Rini Maharani A.Md', 'rini.maharani@pnj.ac.id'), -- Admin TI
+        ('Nur Sakinah Nasution, S.M.', 'nur.sakinah.nasution@pnj.ac.id'), -- Admin TMJ RKS
+        ('Farrasita Dian Nurannisa, S.M.', 'farrasita.dian.nurannisa@pnj.ac.id'), -- Admin TMD
+        ('Olivia Emilda Mamahit, S.E.', 'olivia.emilda.mamahit@pnj.ac.id'), -- Admin Jurusan
+        ('Putri Dwi Julianti, S.E.', 'putri.dwi.julianti@pnj.ac.id'), -- Admin Jurusan
+        ('Jamhari, S.Kom.', 'jamhari@pnj.ac.id') -- Admin Jurusan
+)
+INSERT INTO users (id, civitas_id, name, email, password, role)
+SELECT gen_random_uuid()::text, NULL, a.name, a.email, '$2y$12$FBbHiny52k60v9yqx8g4zOR8U/oWp7M6TlIt0xnGawuWPplEFKuYG', 'admin'
+FROM admin_seed a
+WHERE NOT EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.deleted_at IS NULL AND LOWER(u.email) = LOWER(a.email)
+);
