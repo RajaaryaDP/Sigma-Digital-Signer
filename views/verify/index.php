@@ -178,8 +178,6 @@ require_once __DIR__ . '/../layout/header.php';
             $heroClass       = 'verify-hero-valid';
             $iconClass       = 'bi-patch-check-fill';
             $iconStyle       = 'background: var(--sigma-success-bg); color: var(--sigma-success-text);';
-            $badgeStatusText = 'RESMI & SAH PENUH';
-            $badgeClass      = 'badge-sigma-success';
             $heroTitle       = 'Dokumen Resmi Terverifikasi';
             $heroSubtitle    = 'Tanda tangan sah dan semua tahap pengesahan sudah selesai.';
             $stampStatusText = 'Status: Sah / Selesai';
@@ -188,8 +186,6 @@ require_once __DIR__ . '/../layout/header.php';
             $heroClass       = 'verify-hero-signing';
             $iconClass       = 'bi-hourglass-split';
             $iconStyle       = 'background: var(--sigma-tint-100); color: var(--sigma-purple-700);';
-            $badgeStatusText = 'DALAM PROSES BERJENJANG';
-            $badgeClass      = 'badge-sigma-purple';
             $heroTitle       = 'Tanda Tangan Sah — Dokumen Dalam Proses';
             $heroSubtitle    = 'Tanda tangan sah. Dokumen masih menunggu penandatangan berikutnya.';
             $stampStatusText = 'Status: Sah (Menunggu Pihak Lain)';
@@ -198,8 +194,6 @@ require_once __DIR__ . '/../layout/header.php';
             $heroClass       = 'verify-hero-rejected';
             $iconClass       = 'bi-x-octagon-fill';
             $iconStyle       = 'background: var(--sigma-danger-bg); color: var(--sigma-danger-text);';
-            $badgeStatusText = 'DOKUMEN DIBATALKAN / DITOLAK';
-            $badgeClass      = 'badge-sigma-danger';
             $heroTitle       = 'Peringatan: Dokumen Telah Dibatalkan';
             $heroSubtitle    = 'Dokumen ini ditolak, sehingga tanda tangan tidak berlaku.';
             $stampStatusText = 'Status: Batal / Gugur';
@@ -208,8 +202,6 @@ require_once __DIR__ . '/../layout/header.php';
             $heroClass       = 'verify-hero-signing';
             $iconClass       = 'bi-shield-check';
             $iconStyle       = 'background: var(--sigma-tint-100); color: var(--sigma-purple-700);';
-            $badgeStatusText = strtoupper((string) $docStatus);
-            $badgeClass      = 'badge-sigma-purple';
             $heroTitle       = 'Dokumen Dalam Tinjauan';
             $heroSubtitle    = 'Tanda tangan tercatat resmi di SIGMA.';
             $stampStatusText = 'Status: Tercatat';
@@ -225,12 +217,6 @@ require_once __DIR__ . '/../layout/header.php';
                         <i class="bi <?= $iconClass ?>"></i>
                     </div>
                     <div>
-                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                            <span class="badge px-2 py-1" style="background: rgba(255,255,255,0.16); color: #ffffff; font-size: 0.72rem; letter-spacing: 0.4px;">
-                                <i class="bi bi-mortarboard-fill me-1"></i> POLITEKNIK NEGERI JAKARTA
-                            </span>
-                            <span class="badge-sigma <?= $badgeClass ?>"><?= htmlspecialchars($badgeStatusText) ?></span>
-                        </div>
                         <h3 class="fw-bold mb-1 text-white" style="letter-spacing: -0.3px;"><?= htmlspecialchars($heroTitle) ?></h3>
                         <p class="mb-0 small" style="color: rgba(255,255,255,0.82);">
                             <?= htmlspecialchars($heroSubtitle) ?>
@@ -696,7 +682,7 @@ require_once __DIR__ . '/../layout/header.php';
 
         <div class="row g-4 justify-content-center">
             <div class="col-lg-7">
-                <div class="verify-card p-3 p-md-4 mb-4">
+                <div class="verify-card p-3 p-md-4">
                     <div class="d-flex align-items-center gap-3 mb-3 pb-3 border-bottom" style="border-color: var(--border-subtle) !important;">
                         <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 42px; height: 42px; font-size: 1.2rem; background: var(--sigma-tint-100); color: var(--sigma-purple-700);">
                             <i class="bi bi-qr-code-scan"></i>
@@ -727,45 +713,6 @@ require_once __DIR__ . '/../layout/header.php';
                             <span>Periksa Keaslian Dokumen Sekarang</span>
                         </button>
                     </form>
-                </div>
-
-                <!-- Petunjuk Alur Verifikasi -->
-                <div class="verify-card p-3 p-md-4">
-                    <h6 class="fw-bold mb-3" style="color: var(--text-heading);">
-                        Bagaimana Cara Kerja Verifikasi SIGMA?
-                    </h6>
-                    <div class="row g-3 small">
-                        <div class="col-md-4">
-                            <div class="p-3 rounded-3 h-100 border" style="background: var(--sigma-tint-50); border-color: var(--border-subtle) !important;">
-                                <div class="fw-bold text-sigma-navy mb-1">
-                                    1. Scan QR Code
-                                </div>
-                                <div class="text-muted" style="font-size: 0.78rem;">
-                                    Scan QR di dokumen dengan kamera HP.
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="p-3 rounded-3 h-100 border" style="background: var(--sigma-tint-50); border-color: var(--border-subtle) !important;">
-                                <div class="fw-bold text-sigma-navy mb-1">
-                                    2. Pencocokan
-                                </div>
-                                <div class="text-muted" style="font-size: 0.78rem;">
-                                    Sistem mencocokkan token dan berkas.
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="p-3 rounded-3 h-100 border" style="background: var(--sigma-tint-50); border-color: var(--border-subtle) !important;">
-                                <div class="fw-bold text-sigma-navy mb-1">
-                                    3. Bukti Otentik
-                                </div>
-                                <div class="text-muted" style="font-size: 0.78rem;">
-                                    Identitas penandatangan dan status pengesahan ditampilkan.
-                                </div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
             </div>
 

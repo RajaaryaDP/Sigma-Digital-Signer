@@ -1817,32 +1817,6 @@ $pageTitle = $title ?? 'SIGMA | Tanda Tangan Digital Politeknik Negeri Jakarta';
                                 </button>
                             </form>
                         </div>
-
-                        <div class="verify-panel-card">
-                            <h3 class="verify-subcard-heading">  
-                                <span>Bagaimana Cara Kerja Verifikasi SIGMA?</span>
-                            </h3>
-                            <div class="verify-how-grid">
-                                <div class="verify-how-item">
-                                    <h4 class="verify-how-title">
-                                        <span>1. Scan QR Code</span>
-                                    </h4>
-                                    <p class="verify-how-desc">Scan QR di dokumen dengan kamera HP.</p>
-                                </div>
-                                <div class="verify-how-item">
-                                    <h4 class="verify-how-title">                                        
-                                        <span>2. Pencocokan</span>
-                                    </h4>
-                                    <p class="verify-how-desc">Sistem mencocokkan token dan berkas.</p>
-                                </div>
-                                <div class="verify-how-item">
-                                    <h4 class="verify-how-title">
-                                        <span>3. Bukti Otentik</span>
-                                    </h4>
-                                    <p class="verify-how-desc">Identitas penandatangan dan status pengesahan ditampilkan.</p>
-                                </div>
-                            </div>
-                        </div>
                     </div>
 
                     <div class="verify-col">

@@ -115,20 +115,7 @@ $roleDisplay = $isAdmin
                 </div>
 
                 <div class="sigma-header-actions">
-                    <?php
-                    $queueHref  = $isAdmin ? BASE_URL . '/documents?status=pending_review' : BASE_URL . '/documents?view=queue';
-                    $queueTitle = $isAdmin
-                        ? ($pendingQueueCount > 0 ? $pendingQueueCount . ' dokumen menunggu review Admin' : 'Tidak ada antrean review')
-                        : ($pendingQueueCount > 0 ? $pendingQueueCount . ' dokumen menunggu tanda tangan Anda' : 'Tidak ada antrean tanda tangan');
-                    ?>
-                    <a href="<?= $queueHref ?>" class="sigma-bell-pill" title="<?= htmlspecialchars($queueTitle) ?>">
-                        <i class="bi bi-bell"></i>
-                        <?php if ($pendingQueueCount > 0): ?>
-                            <span class="sigma-bell-dot"><?= $pendingQueueCount ?></span>
-                        <?php endif; ?>
-                    </a>
-
-                    <div class="d-none d-sm-flex align-items-center gap-2 ps-2 border-start" style="border-color: var(--border-subtle) !important;">
+                    <div class="d-none d-sm-flex align-items-center gap-2">
                         <div class="text-end" style="line-height: 1.2;">
                             <div class="fw-semibold text-truncate" style="font-size: 0.82rem; color: var(--text-heading); max-width: 170px;">
                                 <?= htmlspecialchars($currentUser['name'] ?? '') ?>

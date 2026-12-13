@@ -82,17 +82,6 @@ require_once __DIR__ . '/../layout/header.php';
                         Pratinjau PDF gagal dimuat. Slot tetap bisa diatur di lembar kosong di bawah.
                     </div>
 
-                    <!-- Alert Peringatan Perbedaan Halaman Slot Aktif vs Halaman Tampil -->
-                    <div id="slotPageDiffAlert" class="alert alert-warning alert-sigma py-2 px-3 small d-none align-items-center justify-content-between mb-2 text-start flex-wrap gap-2">
-                        <span>
-                            <i class="bi bi-info-circle-fill text-warning me-1"></i>
-                            Slot <strong id="diffSignerName">Penandatangan</strong> saat ini berada di <strong>Halaman <span id="diffSignerPageNum">1</span></strong>.
-                        </span>
-                        <button type="button" class="btn-sigma-navy btn-sigma-sm" id="btnDiffMoveSlot">
-                            <i class="bi bi-geo-alt-fill"></i> Pindahkan Slot ke Halaman <span id="diffCurrentPageNum">1</span>
-                        </button>
-                    </div>
-
                     <!-- Wadah Kanvas Interaktif Terpadu -->
                     <div id="pdfStageContainer" class="d-inline-block text-start position-relative d-none" style="max-width: 100%;">
                         <div id="pdfCanvasContainer"
@@ -399,11 +388,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const activePageBadge = document.getElementById('activePageBadge');
     const btnPlaceOnCurrentPage = document.getElementById('btnPlaceOnCurrentPage');
     const toolbarCurrentPageNum = document.getElementById('toolbarCurrentPageNum');
-    const slotPageDiffAlert = document.getElementById('slotPageDiffAlert');
-    const diffSignerName = document.getElementById('diffSignerName');
-    const diffSignerPageNum = document.getElementById('diffSignerPageNum');
-    const diffCurrentPageNum = document.getElementById('diffCurrentPageNum');
-    const btnDiffMoveSlot = document.getElementById('btnDiffMoveSlot');
 
     let activeSignerId = slotBoxes.length > 0 ? slotBoxes[0].getAttribute('data-signer-id') : null;
 
@@ -579,30 +563,17 @@ document.addEventListener('DOMContentLoaded', function () {
         if (hidden) hidden.value = value;
     }
 
-    // Pembaruan Alert & Tombol Penempatan Halaman Slot Aktif
+    // Pembaruan Tombol Penempatan Halaman Slot Aktif di Toolbar
     function updateActiveSlotPageAlert() {
         if (!activeSignerId) return;
         const signerPage = getSignerPage(activeSignerId);
-        const card = document.getElementById('cardSigner_' + activeSignerId);
-        const signerName = card ? (card.querySelector('.signer-card-name')?.textContent?.trim() || 'Penandatangan') : 'Penandatangan';
 
         if (signerPage !== currentPage) {
-            if (slotPageDiffAlert) {
-                slotPageDiffAlert.classList.remove('d-none');
-                slotPageDiffAlert.classList.add('d-flex');
-                if (diffSignerName) diffSignerName.textContent = signerName;
-                if (diffSignerPageNum) diffSignerPageNum.textContent = signerPage;
-                if (diffCurrentPageNum) diffCurrentPageNum.textContent = currentPage;
-            }
             if (btnPlaceOnCurrentPage) {
                 btnPlaceOnCurrentPage.classList.remove('d-none');
                 if (toolbarCurrentPageNum) toolbarCurrentPageNum.textContent = currentPage;
             }
         } else {
-            if (slotPageDiffAlert) {
-                slotPageDiffAlert.classList.add('d-none');
-                slotPageDiffAlert.classList.remove('d-flex');
-            }
             if (btnPlaceOnCurrentPage) {
                 btnPlaceOnCurrentPage.classList.add('d-none');
             }
@@ -628,9 +599,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
     if (btnPlaceOnCurrentPage) {
         btnPlaceOnCurrentPage.addEventListener('click', moveActiveSlotToCurrentPage);
-    }
-    if (btnDiffMoveSlot) {
-        btnDiffMoveSlot.addEventListener('click', moveActiveSlotToCurrentPage);
     }
 
     // Filter Slot: Hanya tampilkan slot yang berada pada halaman yang sedang aktif dirender
