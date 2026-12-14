@@ -542,19 +542,12 @@ class PdfStamper
                                     $pdf->Image($qrTempFile, $qrX, $qrY, $qrDim, $qrDim);
 
                                     // Label teks stempel resmi tepat di bawah lebar QR code (tidak memakan ruang gap kolom kiri)
-                                    $capText = 'SIGMA PNJ Verified';
+                                    $capText = 'SIGMA Verified';
                                     $capFont = 4.5;
                                     $pdf->SetFont('Helvetica', '', $capFont);
-                                    while ($capFont > 3.2 && $pdf->GetStringWidth($capText) > $qrDim) {
-                                        $capFont -= 0.25;
+                                    while ($capFont > 2.8 && $pdf->GetStringWidth($capText) > $qrDim) {
+                                        $capFont -= 0.2;
                                         $pdf->SetFont('Helvetica', '', $capFont);
-                                    }
-                                    if ($pdf->GetStringWidth($capText) > $qrDim) {
-                                        $capText = 'SIGMA Verified';
-                                        while ($capFont > 2.8 && $pdf->GetStringWidth($capText) > $qrDim) {
-                                            $capFont -= 0.2;
-                                            $pdf->SetFont('Helvetica', '', $capFont);
-                                        }
                                     }
                                     $pdf->SetTextColor(6, 78, 59); // PNJ Green
                                     $captionY = min($pageH - 2.5, $qrY + $qrDim + 0.15);

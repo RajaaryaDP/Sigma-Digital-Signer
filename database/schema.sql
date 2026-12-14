@@ -532,7 +532,7 @@ $$;
 --     Stat Card & Badge Tab Dashboard Admin (p_uploader_id = NULL) maupun
 --     Dashboard Pengguna (p_uploader_id = UUID user).
 CREATE OR REPLACE FUNCTION fn_document_status_counts(
-    p_uploader_id CHAR(36) DEFAULT NULL
+    p_uploader_id CHAR(36) DEFAULT NULL33333333333333333333333333333333333333333333333333333333
 )
 RETURNS TABLE (
     status VARCHAR(50),
